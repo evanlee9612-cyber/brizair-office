@@ -197,7 +197,7 @@
 
   // ───────── shell ─────────
   const NAV = [
-    ['home', 'Home', 'home'], ['ask', 'Ask GPT', 'chat'], ['schedule', 'Schedule', 'cal'], ['stock', 'Stock', 'box'], ['orders', 'Orders (PO)', 'inbox'], ['customers', 'Customers', 'users'], ['hist', 'Service history', 'log'],
+    ['home', 'Home', 'home'], ['ask', 'Ask GPT', 'chat'], ['schedule', 'Schedule', 'cal'], ['stock', 'Stock', 'box'], ['orders', 'Orders (PO)', 'inbox'], ['online', 'Online orders', 'send'], ['customers', 'Customers', 'users'], ['hist', 'Service history', 'log'],
     ['money', 'Money', 'peso'], ['soa', 'Service SOA', 'doc'], ['materials', 'Materials for AI', 'book'], ['quotes', 'Quotes & Invoices', 'doc'], ['report', 'LG Monthly Report', 'chart'], ['activity', 'Activity', 'log'], ['requests', 'Ask for a change', 'help']
   ];
   function shell() {
@@ -242,7 +242,7 @@
     S.route = name;
     document.body.dataset.route = name;
     const tabFor = {cust: 'customers', hist: 'customers', materials: 'ask', serials: 'stock'}[name] || name;
-    $$('.me').forEach(b => b.classList.toggle('on', ['more', 'money', 'soa', 'quotes', 'quote', 'report', 'activity', 'help', 'orders', 'requests'].includes(name)));
+    $$('.me').forEach(b => b.classList.toggle('on', ['more', 'money', 'soa', 'quotes', 'quote', 'report', 'activity', 'help', 'orders', 'online', 'requests'].includes(name)));
     $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.go === tabFor));
     $$('.side button[data-go]').forEach(b => b.classList.toggle('on', b.dataset.go === ({cust: 'customers', quote: 'quotes'}[name] || name)));
     const main = $('#main');
@@ -315,6 +315,11 @@
   // ───────── what needs attention (home) ─────────
   function todos() {
     const t = today(), out = [];
+    const onl = onlOrders().filter(o => o.status === 'New' || o.status === 'Packed');
+    if (onl.length) {
+      const late = onl.filter(o => o.shipby && o.shipby <= t).length;
+      out.push({icon: 'send', cls: late ? 'c-red' : 'c-teal', t: 'Online orders to pack / ship: ' + onl.length, s: late ? late + ' must ship today (or late)' : onl.slice(0, 3).map(o => o.channel + ' · ' + o.cust).join(' · '), act: 'data-go="online"'});
+    }
     (D().schedule || []).filter(j => j.date && j.date < t && (j.status === 'Scheduled' || j.status === 'Confirmed'))
       .sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5)
       .forEach(j => out.push({icon: 'cal', cls: 'c-amber', t: 'Update status: ' + j.customer, s: fmtD(j.date) + ' · ' + j.job + ' — still ' + j.status, act: `data-act="job" data-r="${j.r}"`}));
@@ -662,6 +667,223 @@
         .map(x => ({t: x.item, s: [x.pn || x.type, x.hp, 'stock ' + x.now, x.cost ? 'cost ' + peso(x.cost) : ''].filter(Boolean).join(' · '), v: x}));
     }, o => { $('#o_item', v).value = o.t; if (o.v.cost && !$('#o_rate', v).value) $('#o_rate', v).value = o.v.cost; if (o.v.supplier && !v.querySelector('[name=supplier]').value) v.querySelector('[name=supplier]').value = o.v.supplier; $('#o_hint', v).textContent = 'In the stock list ✓ — it will go IN to stock when received'; });
   }
+
+  // ───────── online orders (Shopee / Lazada / Facebook / walk-in). Sheet tab ONLINE ORDERS = 1 row per part line, same channel + Order # = one order ─────────
+  const ONL_CH = ['Shopee', 'Lazada', 'TikTok', 'Facebook', 'Walk-in', 'Other'], ONL_MARKET = ['Shopee', 'Lazada', 'TikTok'];
+  const COURIERS = ['SPX', 'J&T', 'LEX', 'Flash', 'Lalamove', 'Other'];
+  const onlCourier = ch => ({Shopee: 'SPX', Lazada: 'LEX'})[ch] || 'J&T';
+  const ONL_PILL = {New: 'p-UNPAID', Packed: 'p-PARTIAL', Shipped: 'p-Confirmed', Delivered: 'p-Done', Cancelled: 'p-Cancelled', Returned: 'p-Moved'};
+  function onlOrders() {
+    const m = new Map();
+    (D().online || []).forEach(x => {
+      const k = (x.channel || '') + '|' + (x.orderno || '');
+      if (!m.has(k)) m.set(k, {k, channel: x.channel || '', orderno: x.orderno || '', status: x.status || 'New', date: x.date, shipby: x.shipby, cust: x.cust || '', phone: x.phone,
+        addr: x.addr, courier: x.courier, track: x.track, photos: x.photos, notes: x.notes, by: x.by, lines: []});
+      m.get(k).lines.push(x);
+    });
+    return Array.from(m.values());
+  }
+  const onlTotal = o => o.lines.reduce((a, x) => a + (+x.qty || 0) * (+x.price || 0), 0);
+  const onlOpenSt = o => o.status === 'New' || o.status === 'Packed';
+  function onlPart(x) {
+    const ps = D().parts || [], hit = ps.find(p => p.item === x.item);
+    if (hit) return hit;
+    const k = lc(x.pn || x.item), m = ps.filter(p => p.pn && lc(p.pn) === k);
+    return m.length === 1 ? m[0] : null;
+  }
+  function onlDue(o) {
+    if (!o.shipby || !onlOpenSt(o)) return '';
+    const t = today();
+    return o.shipby < t ? `<b style="color:var(--red)">LATE · ship by ${esc(fmtD(o.shipby))}</b>` : o.shipby === t ? '<b style="color:var(--red)">Ship today</b>'
+      : o.shipby === addDays(t, 1) ? '<b style="color:var(--amber)">Ship by tomorrow</b>' : esc('Ship by ' + fmtD(o.shipby));
+  }
+  const onlRow = o => `<button class="item" data-act="onlOpen" data-k="${esc(o.k)}"><span class="pill ${ONL_PILL[o.status] || ''}">${esc(o.channel)}</span>
+    <span class="grow"><div class="t clip">${esc(o.cust)}${onlOpenSt(o) ? '' : ' · ' + esc(o.status)}</div>
+    <div class="s clip">${esc(o.lines.map(x => x.qty + ' × ' + (x.pn || x.item)).join(', '))}</div>
+    <div class="s clip">${onlDue(o) ? `<span>${onlDue(o)}</span> · ` : ''}#${esc(o.orderno)}${!onlDue(o) && o.track ? ' · ' + esc(((o.courier || '') + ' ' + o.track).trim()) : ''}</div></span>
+    <span class="r num" style="font-weight:800">${onlTotal(o) ? peso(onlTotal(o), 0) : ''}</span></button>`;
+  VIEWS.online = () => {
+    const tab = S.onlTab || 'pack', all = onlOrders(), t = today();
+    const by = st => all.filter(o => st.includes(o.status));
+    const L = {pack: by(['New']), ship: by(['Packed']), sent: by(['Shipped']), done: by(['Delivered', 'Cancelled', 'Returned'])};
+    const late = all.filter(o => onlOpenSt(o) && o.shipby && o.shipby <= t);
+    const list = L[tab].slice().sort((a, b) => tab === 'pack' || tab === 'ship' ? (a.shipby || '9').localeCompare(b.shipby || '9') || (a.date || '').localeCompare(b.date || '') : (b.date || '').localeCompare(a.date || ''));
+    const shown = tab === 'done' && !S.onlAll ? list.slice(0, 30) : list;
+    return `
+      <div class="row between wrap" style="margin-bottom:12px"><h1 style="margin:0">Online orders</h1><button class="btn primary sm" data-act="onlNew">${ic('plus')} New order</button></div>
+      <div class="stats">
+        <button class="stat" data-act="onlTab" data-t="pack"><span>To pack</span><b>${L.pack.length}</b></button>
+        <button class="stat" data-act="onlTab" data-t="ship"><span>Packed, to ship</span><b>${L.ship.length}</b></button>
+        <button class="stat" data-act="onlTab" data-t="pack"><span>Ship today / late</span><b style="${late.length ? 'color:var(--red)' : ''}">${late.length}</b></button>
+        <button class="stat" data-act="onlTab" data-t="sent"><span>Shipped, on the way</span><b>${L.sent.length}</b></button>
+      </div>
+      <div class="seg" style="margin-bottom:12px">${[['pack', 'To pack'], ['ship', 'To ship'], ['sent', 'Shipped'], ['done', 'Done']].map(x => `<button class="${tab === x[0] ? 'on' : ''}" data-act="onlTab" data-t="${x[0]}">${x[1]}</button>`).join('')}</div>
+      <div class="card">${shown.length ? `<div class="list">${shown.map(onlRow).join('')}</div>` : `<div class="empty">${({pack: 'Nothing to pack ✓', ship: 'Nothing waiting for the courier', sent: 'Nothing on the way', done: 'Nothing yet'})[tab]}</div>`}
+        ${shown.length < list.length ? `<button class="btn ghost sm" data-act="onlAll" style="margin-top:6px">Show all</button>` : ''}</div>
+      <div class="card"><div class="card-h"><h2>How to send an online order</h2></div>
+        <ol class="small" style="margin:0 0 8px;padding-left:20px;line-height:1.8">
+          <li>Open the order. Take the part out and check the part no. label.</li>
+          <li>Take 1 photo (part + label), then pack it.</li>
+          <li>Tap “Packed”. Stock OUT is saved by itself.</li>
+          <li>Print the waybill and stick it on the box.</li>
+          <li>When the courier picks it up, tap “Shipped” and write the tracking #.</li>
+        </ol>
+        <p class="muted small">Shopee / Lazada orders will come in here by themselves after the shops open. Facebook / walk-in order: tap “New order”.</p></div>`;
+  };
+  function onlSheet(o) {
+    const outNow = o.lines.some(x => /^OUT/.test(x.stock || '')), tot = onlTotal(o);
+    const lines = o.lines.map(x => {
+      const p = onlPart(x), low = p && o.status === 'New' && +p.now < +x.qty;
+      return `<div class="item"><span class="grow"><div class="t small">${esc(x.qty + ' × ' + (x.pn || x.item))}</div>${x.pn && x.item !== x.pn ? `<div class="s">${esc(x.item)}</div>` : ''}
+        <div class="s">${p ? `<span style="${low ? 'color:var(--red);font-weight:700' : ''}">${esc('In stock now: ' + p.now)}</span>` : '<span style="color:var(--red);font-weight:700">Not in the parts list (stock will not change)</span>'}${x.stock ? ' · ' + esc(x.stock) : ''}</div></span>
+        <span class="r num">${x.price ? peso(x.price * x.qty, 0) : ''}</span></div>`;
+    }).join('');
+    const kv = (k, v) => v ? `<dt>${k}</dt><dd>${v}</dd>` : '';
+    return `<dl class="kv">${kv('Order', esc(o.channel + ' #' + o.orderno))}${kv('Status', `<span class="pill ${ONL_PILL[o.status] || ''}">${esc(o.status)}</span>`)}${kv('Order date', esc(fmtD(o.date, {year: 'numeric'})))}
+        ${kv('Ship by', onlDue(o) || esc(fmtD(o.shipby, {year: 'numeric'})))}${kv('Customer', esc(o.cust))}${kv('Phone', o.phone ? `<a href="tel:${esc(o.phone)}">${esc(o.phone)}</a>` : '')}${kv('Address', esc(o.addr || ''))}
+        ${kv('Tracking #', esc(((o.courier || '') + ' ' + (o.track || '')).trim()))}${kv('Notes', esc(o.notes || ''))}${kv('Photos', o.photos ? `<a href="${esc(o.photos)}" target="_blank" rel="noopener">Open photos</a>` : '')}</dl>
+      <div class="list">${lines}</div>
+      ${tot ? `<div class="row between" style="margin:6px 2px"><b>Total</b><b class="num">${peso(tot, 2)}</b></div>` : ''}
+      <div class="row wrap" style="gap:8px;margin:10px 0"><label class="btn sm" style="cursor:pointer">${ic('camera')} Add photo<input type="file" accept="image/*" multiple hidden data-onlphoto="${esc(o.k)}"></label><span class="muted small" id="photoMsg"></span></div>
+      ${o.status === 'New' ? '<p class="hint">Take the part out, check the part no. label, take a photo and pack it. Then tap “Packed”.</p>' : ''}
+      ${o.status === 'Packed' ? `<h2 style="margin:6px 0">Courier picked it up?</h2>${field('Courier', choice('o_courier', COURIERS, o.courier || onlCourier(o.channel)))}${field('Tracking #', '<input id="o_track" autocomplete="off">')}` : ''}
+      ${outNow && ['Packed', 'Shipped', 'Delivered'].includes(o.status) ? '<label class="row small" style="font-weight:600"><input type="checkbox" id="o_back" checked> If cancelled / returned: put the parts back in stock</label>' : ''}`;
+  }
+  function onlFoot(o) {
+    const b = (to, label, pri) => `<button class="btn${pri ? ' primary' : ''}" data-act="onlStep" data-to="${to}">${label}</button>`;
+    return {New: `<button class="btn" data-act="onlEdit">${ic('edit')} Edit</button>${b('Cancelled', 'Cancel order')}${b('Packed', ic('box') + ' Packed', 1)}`,
+      Packed: `${b('New', 'Undo packed')}${b('Cancelled', 'Cancel order')}${b('Shipped', ic('send') + ' Shipped', 1)}`,
+      Shipped: `${b('Returned', 'Returned')}${b('Delivered', ic('check') + ' Delivered', 1)}`, Delivered: b('Returned', 'Returned')}[o.status] || '<button class="btn" data-act="close">Close</button>';
+  }
+  function onlLineHtml(i) {
+    return `<div class="onl-line" style="border-top:1px solid var(--line);padding-top:8px;margin-top:6px">
+      <div class="f pick"><label>Part ${i + 1} *</label><input class="ol_item" autocomplete="off" placeholder="Type part no. or name"><div class="pick-list hidden ol_pick"></div><div class="hint ol_hint"></div></div>
+      <div class="f2">${field('Qty', '<input class="ol_qty" inputmode="numeric" value="1">')}${field('Price each ₱', '<input class="ol_price" inputmode="decimal">')}</div></div>`;
+  }
+  function onlNewForm() {
+    return `<form id="fonl">
+      ${field('Sold on', choice('channel', ONL_CH, 'Facebook'))}
+      <div class="f2">${field('Order #', '<input name="orderno" autocomplete="off" placeholder="Facebook / walk-in: leave empty">', 'Shopee / Lazada: copy it from the order')}${field('Order date', `<input type="date" name="date" value="${today()}">`)}</div>
+      <div class="f2">${field('Customer *', '<input name="cust" autocomplete="off">')}${field('Phone', '<input name="phone" inputmode="tel">')}</div>
+      ${field('Address', '<textarea name="addr" rows="2"></textarea>')}
+      ${field('Ship by', `<input type="date" name="shipby" value="${addDays(today(), 2)}">`, 'Shopee / Lazada: use the “ship by” date of the order (late = penalty)')}
+      <h2 style="margin:12px 0 0">Parts</h2>
+      <div id="onl_lines">${onlLineHtml(0)}</div>
+      <button type="button" class="btn sm" data-act="onlLine" style="margin:8px 0 10px">${ic('plus')} Add another part</button>
+      ${field('Notes', '<input name="notes">')}
+    </form>`;
+  }
+  function onlEditForm(o) {
+    return `<form id="fonl">
+      <div class="f2">${field('Customer *', `<input name="cust" value="${esc(o.cust || '')}">`)}${field('Phone', `<input name="phone" inputmode="tel" value="${esc(o.phone || '')}">`)}</div>
+      ${field('Address', `<textarea name="addr" rows="2">${esc(o.addr || '')}</textarea>`)}
+      ${field('Ship by', `<input type="date" name="shipby" value="${esc(o.shipby || '')}">`)}
+      ${field('Notes', `<input name="notes" value="${esc(o.notes || '')}">`)}
+      <p class="hint">To change the parts or qty: cancel this order and add it again.</p></form>`;
+  }
+  function bindOnlLines(v) {
+    $$('.onl-line', v || document).forEach(l => {
+      if (l.dataset.b) return;
+      l.dataset.b = '1';
+      const inp = $('.ol_item', l);
+      inp.addEventListener('input', () => { delete inp.dataset.pn; $('.ol_hint', l).textContent = ''; });
+      picker(inp, $('.ol_pick', l), q => {
+        q = lc(q); if (q.length < 2) return [];
+        return (D().parts || []).filter(x => modelHit([x.item, x.pn, x.group].join(' '), q)).slice(0, 30)
+          .map(x => ({t: x.item, s: [x.pn, x.group, 'stock ' + x.now, x.price ? peso(x.price, 0) : ''].filter(Boolean).join(' · '), v: x}));
+      }, o => {
+        inp.value = o.t; inp.dataset.pn = o.v.pn || '';
+        if (o.v.price && !$('.ol_price', l).value) $('.ol_price', l).value = o.v.price;
+        $('.ol_hint', l).textContent = tr('In stock now: ' + o.v.now);
+      });
+    });
+  }
+  async function uploadOnlPhotos(input) {
+    const o = onlOrders().find(x => x.k === input.dataset.onlphoto), files = Array.from(input.files || []);
+    if (!o || !files.length) return;
+    const msg = $('#photoMsg');
+    let done = 0, got = false;
+    for (const f of files) {
+      try {
+        if (msg) msg.textContent = tr('Uploading photo') + ` ${done + 1} / ${files.length}…`;
+        const b64 = await shrinkPhoto(f), last = done === files.length - 1;
+        const r = await call('onlinePhoto', {channel: o.channel, orderno: o.orderno, b64, mime: 'image/jpeg', last, count: files.length, withData: last});
+        done++;
+        if (last) got = applyData(r.data);
+      } catch (e) { toast(e.message, true); break; }
+    }
+    if (!done) return;
+    if (got) render(); else await refresh(true);
+    ONL_ACTS.onlOpen({dataset: {k: o.k}});
+    toast('📷 ' + done + ' ' + tr('photo(s) saved ✓'));
+  }
+  const ONL_ACTS = {
+    onlTab: el => { S.onlTab = el.dataset.t; S.onlAll = false; render(); },
+    onlAll: () => { S.onlAll = true; render(); },
+    onlOpen: el => {
+      const o = onlOrders().find(x => x.k === el.dataset.k);
+      if (!o) return toast('Order not found. Please refresh.', true);
+      S.onl = o;
+      openSheet(o.channel + ' #' + o.orderno, onlSheet(o), onlFoot(o));
+    },
+    onlStep: async el => {
+      const o = S.onl; if (!o) return;
+      const to = el.dataset.to, body = {channel: o.channel, orderno: o.orderno, ver: o.status, to};
+      if (to === 'Shipped') {
+        body.courier = ($('input[name=o_courier]:checked') || {}).value || '';
+        body.track = (($('#o_track') || {}).value || '').trim();
+        if (!body.track) return toast('Write the tracking #', true);
+      }
+      if (to === 'Cancelled' || to === 'Returned') {
+        body.back = !!($('#o_back') && $('#o_back').checked);
+        if (!confirm(tr(to === 'Cancelled' ? 'Cancel this order?' : 'Mark this order as returned?'))) return;
+      }
+      if (to === 'New' && !confirm(tr('Undo packed? The parts go back in stock.'))) return;
+      el.disabled = true;
+      try {
+        const r = await save('onlineSet', body, {Packed: 'Packed ✓ Stock OUT saved', Shipped: 'Shipped ✓', Delivered: 'Delivered ✓', Cancelled: 'Order cancelled', Returned: 'Return saved', New: 'Back to “To pack” ✓'}[to]);
+        if (r && r.miss && r.miss.length) toast(tr('Not in the parts list, so stock did not change') + ': ' + r.miss.join(', '), true, 9000);
+        else if (r && r.low && r.low.length) toast(tr('Check the stock count') + ': ' + r.low.join(', '), true, 9000);
+      } catch (e) { el.disabled = false; }
+    },
+    onlEdit: () => {
+      const o = S.onl; if (!o) return;
+      openSheet('Edit order', onlEditForm(o), `<button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="onlEditSave">Save</button>`);
+    },
+    onlEditSave: async el => {
+      const o = S.onl; if (!o) return;
+      const f = formData('#fonl'), set = {};
+      ['cust', 'phone', 'addr', 'shipby', 'notes'].forEach(k => { if (String(f[k] ?? '') !== String(o[k] ?? '')) set[k] = f[k]; });
+      if (!Object.keys(set).length) return closeSheet();
+      if (set.cust !== undefined && !set.cust) return toast('Write the customer name', true);
+      el.disabled = true;
+      try { await save('onlineSet', {channel: o.channel, orderno: o.orderno, edit: set}, 'Saved ✓'); } catch (e) { el.disabled = false; }
+    },
+    onlNew: () => {
+      S.onlLines = 1;
+      openSheet('New online order', onlNewForm(), `<button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="onlSave">Save order</button>`, bindOnlLines);
+    },
+    onlLine: () => {
+      const box = $('#onl_lines'); if (!box) return;
+      box.insertAdjacentHTML('beforeend', onlLineHtml(S.onlLines++));
+      bindOnlLines(box);
+      const all = $$('.ol_item', box); all[all.length - 1].focus();
+    },
+    onlSave: async el => {
+      const f = formData('#fonl'), ch = f.channel || 'Facebook';
+      const items = $$('#onl_lines .onl-line').map(l => ({item: $('.ol_item', l).value.trim(), pn: $('.ol_item', l).dataset.pn || '', qty: num($('.ol_qty', l).value), price: num($('.ol_price', l).value)})).filter(x => x.item);
+      if (ONL_MARKET.includes(ch) && !f.orderno) return toast('Write the Order # (copy it from the ' + ch + ' order)', true);
+      if (!f.cust) return toast('Write the customer name', true);
+      if (!items.length) return toast('Add at least one part', true);
+      if (items.some(x => !(+x.qty > 0))) return toast('Qty must be 1 or more', true);
+      el.disabled = true;
+      S.onlTab = 'pack';
+      try {
+        const r = await save('onlineAdd', {order: {channel: ch, orderno: f.orderno, date: f.date, shipby: f.shipby, cust: f.cust, phone: f.phone, addr: f.addr, notes: f.notes}, items}, 'Order saved ✓');
+        if (r && r.miss && r.miss.length) toast(tr('Saved. Not in the parts list (stock will not change)') + ': ' + r.miss.join(', '), true, 9000);
+      } catch (e) { el.disabled = false; }
+    }
+  };
 
   function itemForm(kind) {
     const part = kind === 'part', list = stockList(kind);
@@ -1451,7 +1673,7 @@
 
   VIEWS.more = () => `<h1>More</h1><p class="sub">Logged in as <b>${esc(S.me && S.me.name)}</b></p>
     <div class="card"><div class="list">
-      ${[['hist', 'Service history (AS Summary)', 'log', 'c-green'], ['ask', 'Ask GPT', 'chat', 'c-blue'], ['materials', 'Materials for AI (upload)', 'book', 'c-violet'], ['orders', 'Orders (PO) & suppliers', 'inbox', 'c-teal'], ['serials', 'Serial numbers & unit sales report', 'doc', 'c-green'], ['money', 'Money — unpaid & payments', 'peso', 'c-amber'], ['soa', 'Service SOA — service & cleaning collection', 'doc', 'c-teal'], ['quotes', 'Quotes, invoices & forms', 'doc', 'c-red'], ['report', 'LG Monthly Report', 'chart', 'c-green'], ['activity', 'Activity', 'log', 'c-blue'], ['requests', '💡 Ask for a change / report a problem', 'help', 'c-amber'], ['help', 'Help', 'help', 'c-violet']]
+      ${[['hist', 'Service history (AS Summary)', 'log', 'c-green'], ['ask', 'Ask GPT', 'chat', 'c-blue'], ['materials', 'Materials for AI (upload)', 'book', 'c-violet'], ['orders', 'Orders (PO) & suppliers', 'inbox', 'c-teal'], ['online', 'Online orders (Shopee · Lazada · Facebook)', 'send', 'c-red'], ['serials', 'Serial numbers & unit sales report', 'doc', 'c-green'], ['money', 'Money — unpaid & payments', 'peso', 'c-amber'], ['soa', 'Service SOA — service & cleaning collection', 'doc', 'c-teal'], ['quotes', 'Quotes, invoices & forms', 'doc', 'c-red'], ['report', 'LG Monthly Report', 'chart', 'c-green'], ['activity', 'Activity', 'log', 'c-blue'], ['requests', '💡 Ask for a change / report a problem', 'help', 'c-amber'], ['help', 'Help', 'help', 'c-violet']]
         .map(x => `<button class="item" data-go="${x[0]}"><span class="qi ${x[3]}" style="width:38px;height:38px">${ic(x[2])}</span><span class="grow t">${x[1]}</span>${ic('right')}</button>`).join('')}
       <button class="item" data-act="lang"><span class="qi c-blue" style="width:38px;height:38px"><b class="noi18n">A/가</b></span><span class="grow t">Language</span><span class="muted small noi18n">${lang() === 'ko' ? '한국어 → English' : 'English → 한국어'}</span></button>
       <button class="item" data-act="openSheet"><span class="qi c-teal" style="width:38px;height:38px">${ic('sheet')}</span><span class="grow t">Open Google Sheet</span>${ic('right')}</button>
@@ -2622,6 +2844,7 @@
   }
   document.addEventListener('change', e => {
     if (e.target.matches && e.target.matches('input[data-photo]')) { uploadPhotos(e.target); return; }
+    if (e.target.matches && e.target.matches('input[data-onlphoto]')) { uploadOnlPhotos(e.target); return; }
     const a = e.target.closest('input[type=radio][data-act]');
     if (a && ACT[a.dataset.act]) ACT[a.dataset.act](a);
   });
@@ -2656,7 +2879,7 @@
   }
   ACT.noticeOk = () => { LS.set('brz_notice', NOTICE.id); closeSheet(); setTimeout(showSurvey, 600); };
   ACT.noticeOrders = () => { LS.set('brz_notice', NOTICE.id); closeSheet(); go(NOTICE.go || 'hist'); };
-  Object.assign(ACT, REQ_ACTS, HIST_ACTS, SER_ACTS);
+  Object.assign(ACT, REQ_ACTS, HIST_ACTS, SER_ACTS, ONL_ACTS);
 
   function start() {
     shell();
