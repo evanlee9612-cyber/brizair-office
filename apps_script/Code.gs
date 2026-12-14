@@ -12,7 +12,7 @@
  * AI answers: questions go to tab ASK. Sir Kim's PC (ask_relay.py + Codex/ChatGPT) picks them up with
  *   RELAY_KEY (Script Property, set once by Evan) and writes the answer back. Materials: tab KNOWLEDGE + Drive folder.
  */
-var VERSION = '2.7';
+var VERSION = '3.0';
 var SHEET_ID = '1jahKP1N3VVmiBqSXlr3xbmJxORVAWFVQNtxMLyqbCKE';
 var TZ = 'Asia/Manila';
 var SESSION_DAYS = 90;
@@ -54,7 +54,7 @@ function doPost(e) {
 /** which data sections each save changes (sent back right away) */
 var CHANGES = {addJob: ['schedule', 'log'], updateJob: ['schedule', 'log'], jobPay: ['schedule', 'log'], stockMove: ['stock', 'log'], payment: ['money', 'log'],
   newReceivable: ['money', 'log'], cleaningDone: ['customers', 'log'], addInstall: ['customers', 'log'], saveQuote: ['docs', 'log'],
-  quoteStatus: ['docs', 'log'], resAdd: ['stock', 'log'], resSet: ['stock', 'log'], recSave: ['stock', 'log'], orderRecv: ['stock', 'log'], addItem: ['stock', 'log'], itemPrice: ['stock', 'log'], serialSold: ['stock', 'log'], jobPhoto: ['schedule', 'log'], kNote: ['ask', 'log'], kUpload: ['ask', 'log'], kHide: ['ask', 'log'], askRate: ['ask', 'log']};
+  quoteStatus: ['docs', 'log'], resAdd: ['stock', 'log'], resSet: ['stock', 'log'], recSave: ['stock', 'log'], orderRecv: ['stock', 'log'], addItem: ['stock', 'log'], itemPrice: ['stock', 'log'], serialSold: ['stock', 'log'], jobPhoto: ['schedule', 'log'], onlineAdd: ['stock', 'log'], onlineSet: ['stock', 'log'], onlinePhoto: ['stock', 'log'], kNote: ['ask', 'log'], kUpload: ['ask', 'log'], kHide: ['ask', 'log'], askRate: ['ask', 'log']};
 
 var ACTIONS = {
   boot: boot_,
@@ -82,6 +82,9 @@ var ACTIONS = {
   askGet: askGet_,
   askRate: askRate_,
   jobPhoto: jobPhoto_,
+  onlineAdd: onlineAdd_,
+  onlineSet: onlineSet_,
+  onlinePhoto: onlinePhoto_,
   kNote: kNote_,
   kUpload: kUpload_,
   kHide: kHide_
@@ -579,6 +582,12 @@ var RECS = {
     ['desc', 'Description (설명)'], ['isn', 'Indoor SN (실내기 시리얼)'], ['osn', 'Outdoor SN (실외기 시리얼)'], ['pmodel', 'Panel model (판넬 모델)'], ['psn', 'Panel SN (판넬 시리얼)'],
     ['po', 'PO # (발주 번호)'], ['din', 'Date in (입고일)', 'dtxt'], ['cost', 'LG cost (원가)', 'num'], ['cust', 'Customer (손님)'], ['idate', 'Installed (설치일)', 'dtxt'],
     ['price', 'Customer price (손님가)', 'num'], ['notes', 'Notes (메모)'], ['src', 'Source (출처)'], ['upd', 'Updated (수정일)', 'date']]},
+  // online shop orders (Shopee / Lazada / Facebook / walk-in): 1 row per part line, same Channel + Order # = one order.
+  // own = changed only by onlineAdd / onlineSet (so stock OUT / back IN always follows the status)
+  online: {tab: 'ONLINE ORDERS', pre: 'E', own: true, cols: [['id', 'ID'], ['date', 'Date (주문일)', 'date'], ['channel', 'Channel (판매처)'], ['orderno', 'Order # (주문번호)'],
+    ['status', 'Status (상태)'], ['shipby', 'Ship by (발송 마감)', 'date'], ['pn', 'Part # (부품번호)'], ['item', 'Item (부품)'], ['qty', 'Qty (수량)', 'num'],
+    ['price', 'Price each (판매가)', 'num'], ['cust', 'Customer (손님)'], ['phone', 'Phone (전화)'], ['addr', 'Address (주소)'], ['courier', 'Courier (택배)'],
+    ['track', 'Tracking # (송장번호)'], ['stock', 'Stock (재고 처리)'], ['photos', 'Photos (사진)'], ['by', 'Added by (작성)'], ['notes', 'Notes (메모)'], ['upd', 'Updated (수정일)', 'date']]},
   prices: {tab: 'MATERIAL PRICES', readOnly: true, cols: [['item', 'Item (자재)'], ['knp', 'KNP price (KNP 가격)', 'num'], ['hisys', 'Hisys price (Hisys 가격)', 'num'], ['notes', 'Notes (메모)']]}
 };
 function recRows_(k) {
@@ -606,7 +615,7 @@ function recVal_(c, v) {
 /** add (no r) or change (r + id) one record. Only listed fields. */
 function recSave_(req, me) {
   var R = RECS[req.k];
-  if (!R || R.readOnly) throw bad_('Unknown list');
+  if (!R || R.readOnly || R.own) throw bad_('Unknown list');
   var set = req.set || {}, cmap = {};
   R.cols.forEach(function (c) { cmap[c[0]] = c; });
   return withLock_(function () {
@@ -740,6 +749,157 @@ function orderRecv_(req, me) {
     }
     done_(me, 'Order received', n + ' × ' + item + (po ? ' · PO ' + po : '') + (skip ? ' (stock not changed — will add by hand)' : inStock ? ' → stock IN' : ' (not in stock list)'), '📦');
     return {ok: true, stock: inStock, noStock: skip};
+  });
+}
+
+// ───────────────────────── online orders ─────────────────────────
+var ONL_CH = ['Shopee', 'Lazada', 'TikTok', 'Facebook', 'Walk-in', 'Other'];
+var ONL_MARKET = ['Shopee', 'Lazada', 'TikTok'];  // these need the shop's Order #
+var ONL_NEXT = {New: ['Packed', 'Cancelled'], Packed: ['Shipped', 'Cancelled', 'New'], Shipped: ['Delivered', 'Returned'], Delivered: ['Returned']};
+/** ONLINE ORDERS tab (made on the first order) */
+function onlTable_() {
+  var R = RECS.online, ss = ss_(), sh = ss.getSheetByName(R.tab);
+  if (!sh) {
+    sh = ss.insertSheet(R.tab);
+    sh.getRange(1, 1, 1, R.cols.length).setValues([R.cols.map(function (c) { return c[1]; })]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  }
+  return table_(R.tab);
+}
+/** {field: value} → {normalized header: sheet value} for writeRow_ */
+function onlObj_(set) {
+  var o = {};
+  RECS.online.cols.forEach(function (c) { if (set[c[0]] !== undefined) o[norm_(c[1])] = recVal_(c, set[c[0]]); });
+  return o;
+}
+function onlGet_(T, r, k) {
+  var c = RECS.online.cols.filter(function (x) { return x[0] === k; })[0];
+  var ci = colOpt_(T, norm_(c[1]));
+  return ci < 0 ? '' : T.vals[r - 1][ci];
+}
+/** sheet rows (1-based) of one order */
+function onlRows_(T, ch, no) {
+  var out = [];
+  for (var r = 2; r <= T.vals.length; r++) if (s_(onlGet_(T, r, 'channel')) === ch && s_(onlGet_(T, r, 'orderno')) === no) out.push(r);
+  return out;
+}
+/** find a PARTS row by exact item name, else by part no. (only when exactly 1 row has it). Item text may also be a part no. */
+function partFind_(P, item, pn) {
+  var ic = col_(P, 'item'), pc = colOpt_(P, 'part no.'), nc = colOpt_(P, 'now'), i, hits = [];
+  var hit = function (i) { return {r: i + 1, item: s_(P.vals[i][ic]), pn: pc >= 0 ? s_(P.vals[i][pc]) : '', now: nc >= 0 ? n_(P.vals[i][nc]) : null}; };
+  item = String(item || '').trim(); pn = String(pn || '').trim().toUpperCase();
+  if (item) for (i = 1; i < P.vals.length; i++) if (s_(P.vals[i][ic]) === item) return hit(i);
+  var key = pn || ((item.match(/\[([^\]]+)\]\s*$/) || [])[1] || item).toUpperCase();
+  if (!key || pc < 0) return null;
+  for (i = 1; i < P.vals.length; i++) if (s_(P.vals[i][pc]).toUpperCase() === key) hits.push(i);
+  return hits.length === 1 ? hit(hits[0]) : null;
+}
+/** new order: order {channel, orderno, date, shipby, cust, phone, addr, notes} + items [{item, pn, qty, price}] → 1 row per item */
+function onlineAdd_(req, me) {
+  var o = req.order || {}, ch = ONL_CH.indexOf(o.channel) >= 0 ? o.channel : 'Other';
+  var items = (req.items || []).filter(function (x) { return x && String(x.item || x.pn || '').trim(); });
+  var no = String(o.orderno || '').trim().replace(/^#/, '');
+  if (!items.length) throw bad_('Add at least 1 part');
+  if (items.length > 30) throw bad_('Too many lines (max 30)');
+  if (!String(o.cust || '').trim()) throw bad_('Write the customer name');
+  if (!no && ONL_MARKET.indexOf(ch) >= 0) throw bad_('Write the ' + ch + ' Order #');
+  items.forEach(function (x) { var q = Math.round(+x.qty); if (!(q > 0 && q < 1000)) throw bad_('Qty must be 1 or more'); });
+  return withLock_(function () {
+    var T = onlTable_(), P = table_('PARTS');
+    if (!no) no = {Facebook: 'FB', 'Walk-in': 'WI'}[ch] || 'OT';
+    if (/^(FB|WI|OT)$/.test(no)) no += '-' + Utilities.formatDate(new Date(), TZ, 'yyMMdd-HHmm') + '-' + ('0' + Math.floor(Math.random() * 100)).slice(-2);
+    if (onlRows_(T, ch, no).length) throw bad_(ch + ' order #' + no + ' is already in the list');
+    var row = lastRowOf_(T, col_(T, 'id')) + 1, miss = [];
+    items.forEach(function (x, k) {
+      var h = partFind_(P, x.item, x.pn), price = n_(x.price);
+      if (!h) miss.push(String(x.pn || x.item));
+      writeRow_(T, row + k, onlObj_({id: id_('E'), date: o.date || today_(), channel: ch, orderno: no, status: 'New', shipby: o.shipby || '',
+        pn: h ? h.pn : String(x.pn || '').toUpperCase(), item: h ? h.item : x.item || x.pn, qty: Math.round(+x.qty), price: price === null ? '' : price,
+        cust: o.cust, phone: o.phone || '', addr: o.addr || '', by: me.name, notes: o.notes || '', upd: today_()}));
+    });
+    done_(me, 'Online order added', ch + ' #' + no + ' · ' + String(o.cust).trim() + ' · ' + items.map(function (x) { return Math.round(+x.qty) + ' × ' + (x.pn || x.item); }).join(', ')
+      + (o.shipby ? ' · ship by ' + o.shipby : '') + (miss.length ? ' · NOT in parts list: ' + miss.join(', ') : ''), '🛒');
+    return {ok: true, orderno: no, miss: miss};
+  });
+}
+/** change one order: to = Packed (stock OUT) / Shipped (courier + tracking) / Delivered / Cancelled / Returned (back = put parts back IN) / New (undo packed → back IN).
+ *  edit = change customer / phone / address / ship by / notes / courier / tracking on all lines. ver = status the person saw (stops double clicks). */
+function onlineSet_(req, me) {
+  var ch = String(req.channel || ''), no = String(req.orderno || '');
+  return withLock_(function () {
+    var T = onlTable_(), rows = onlRows_(T, ch, no);
+    if (!rows.length) throw bad_('Order not found. Please refresh.');
+    var cur = s_(onlGet_(T, rows[0], 'status')) || 'New', cust = s_(onlGet_(T, rows[0], 'cust'));
+    if (req.ver && req.ver !== cur) throw bad_('This order is ' + cur + ' now (someone changed it). Please refresh.');
+    if (req.edit) {
+      var set = {}, ok = ['cust', 'phone', 'addr', 'shipby', 'notes', 'courier', 'track'];
+      Object.keys(req.edit).forEach(function (k) { if (ok.indexOf(k) >= 0) set[k] = req.edit[k]; });
+      if (set.cust !== undefined && !String(set.cust).trim()) throw bad_('Write the customer name');
+      if (!Object.keys(set).length) return {ok: true};
+      set.upd = today_();
+      rows.forEach(function (r) { writeRow_(T, r, onlObj_(set)); });
+      done_(me, 'Online order updated', ch + ' #' + no + ' · ' + cust + ' · ' + Object.keys(set).filter(function (k) { return k !== 'upd'; }).join(', '), '🛒');
+      return {ok: true};
+    }
+    var to = String(req.to || '');
+    if ((ONL_NEXT[cur] || []).indexOf(to) < 0) throw bad_('Cannot change ' + cur + ' → ' + to);
+    if (to === 'Shipped' && !String(req.track || '').trim()) throw bad_('Write the tracking #');
+    var day = req.date || today_(), P = null, M = null, mr = 0, outs = [], backs = [], miss = [], low = [];
+    var back = to === 'New' || ((to === 'Cancelled' || to === 'Returned') && !!req.back);
+    var move = function (dir, h, qty, price, why) {
+      if (!M) { M = movePriceCols_(table_('PART IN-OUT')); mr = lastRowOf_(M, col_(M, 'item')); }
+      var mo = {'date': toDate_(day), 'item': h.item, 'in / out': dir, 'qty': qty, 'customer / supplier': clip_(ch + ' · ' + cust, 120),
+        'po / invoice #': clip_(ch + ' #' + no, 60), 'by': me.name, 'notes': clip_(why, 300)};
+      mo[norm_(MOVE_PRICE)] = price === null ? '' : price;
+      writeRow_(M, ++mr, mo);
+    };
+    rows.forEach(function (r) {
+      var st = s_(onlGet_(T, r, 'stock')), qty = n_(onlGet_(T, r, 'qty')) || 0, price = n_(onlGet_(T, r, 'price')), upd = {status: to, upd: today_()};
+      var item = s_(onlGet_(T, r, 'item')), pn = s_(onlGet_(T, r, 'pn'));
+      if (to === 'Packed' && !/^OUT/.test(st) && qty > 0) {
+        P = P || table_('PARTS');
+        var h = partFind_(P, item, pn);
+        if (h) {
+          move('OUT', h, qty, price, 'Online order packed (' + ch + ')');
+          upd.stock = 'OUT ' + day; outs.push(qty + ' × ' + h.item);
+          if (h.now !== null && h.now < qty) low.push(h.item + ' (sheet shows ' + h.now + ')');
+          if (item !== h.item) upd.item = h.item;
+        } else { upd.stock = 'NOT IN LIST'; miss.push(pn || item); }
+      }
+      if (back && /^OUT/.test(st)) {
+        P = P || table_('PARTS');
+        var hb = partFind_(P, item, pn);
+        if (hb) { move('IN', hb, qty, price, 'Back to stock: online order ' + (to === 'New' ? 'unpacked' : to.toLowerCase()) + ' (' + ch + ')'); upd.stock = 'BACK ' + day; backs.push(qty + ' × ' + hb.item); }
+        else miss.push(pn || item);
+      }
+      if (to === 'Shipped') { upd.courier = req.courier || ''; upd.track = String(req.track || '').trim(); }
+      writeRow_(T, r, onlObj_(upd));
+    });
+    done_(me, 'Online order ' + to, ch + ' #' + no + ' · ' + cust + (to === 'Shipped' ? ' · ' + (req.courier || '') + ' ' + String(req.track || '').trim() : '')
+      + (outs.length ? ' · stock OUT: ' + outs.join(', ') : '') + (backs.length ? ' · back IN: ' + backs.join(', ') : '')
+      + (miss.length ? ' · NOT in parts list (stock not changed): ' + miss.join(', ') : '') + (low.length ? ' · CHECK COUNT: ' + low.join(', ') : ''),
+      {Packed: '📦', Shipped: '🚚', Delivered: '✅', Cancelled: '❌', Returned: '↩️', New: '↩️'}[to]);
+    return {ok: true, out: outs, back: backs, miss: miss, low: low};
+  });
+}
+/** packing photo for one order → Drive folder (link saved on every line of the order) */
+function onlinePhoto_(req, me) {
+  if (!req.b64) throw bad_('No photo');
+  var bytes = Utilities.base64Decode(req.b64);
+  if (bytes.length > 12 * 1024 * 1024) throw bad_('Photo is too big');
+  var ch = String(req.channel || ''), no = String(req.orderno || '');
+  return withLock_(function () {
+    var T = onlTable_(), rows = onlRows_(T, ch, no);
+    if (!rows.length) throw bad_('Order not found. Please refresh.');
+    var link = s_(onlGet_(T, rows[0], 'photos')), folder = null, m = link.match(/folders\/([\w-]+)/), cust = s_(onlGet_(T, rows[0], 'cust'));
+    if (m) { try { folder = DriveApp.getFolderById(m[1]); } catch (x) { folder = null; } }
+    if (!folder) {
+      folder = photoRoot_().createFolder('Online ' + today_() + ' ' + ch + ' #' + no + ' (' + cust.slice(0, 40) + ')');
+      rows.forEach(function (r) { writeRow_(T, r, onlObj_({photos: folder.getUrl()})); });
+    }
+    folder.createFile(Utilities.newBlob(bytes, req.mime || 'image/jpeg', Utilities.formatDate(new Date(), TZ, 'yyyyMMdd-HHmmss') + '-' + me.name.replace(/\W+/g, '') + '.jpg'));
+    if (req.last) done_(me, 'Online order photos', ch + ' #' + no + ' · ' + cust + ' · ' + (req.count || 1) + ' photo(s)', '📷');
+    return {ok: true, folder: folder.getUrl()};
   });
 }
 /** new model / part in the stock list (IN / OUT / NOW formulas copied from the row above) */
