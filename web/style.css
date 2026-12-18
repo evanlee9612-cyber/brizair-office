@@ -318,6 +318,7 @@ table.tbl { border-collapse: collapse; width: 100%; font-size: 13px; }
 .qline { border: 1px solid var(--line); border-radius: 12px; padding: 10px; display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 8px; align-items: end; }
 .qline .desc { grid-column: 1 / -1; }
 .qline .model { grid-column: 1 / 3; }
+.qline .w3 { grid-column: 1 / 4; }
 .qline input { border: 1px solid #cfd8e3; border-radius: 10px; padding: 9px 10px; width: 100%; font-size: 15px; }
 .qline small { display: block; font-size: 12px; color: var(--ink-3); font-weight: 600; margin-bottom: 3px; }
 .qline .amt { font-weight: 800; padding: 9px 0; text-align: right; }
@@ -416,7 +417,7 @@ html, body { overflow-x: hidden; }
 .f2 > .f, .f input, .f select, .f textarea { min-width: 0; max-width: 100%; }
 
 /* BRIZAIR quotation form (same layout as NEW QUOTE FOR ACU 2026.xlsx) */
-.doc.qf { font-size: 11.5px; }
+.doc.qf { font: 11.5px/1.4 Cambria, 'Times New Roman', Georgia, serif; }
 .qf-head { display: flex; align-items: center; gap: 16px; border-bottom: 2px solid #000; padding-bottom: 8px; margin-bottom: 10px; }
 .qf-logo { text-align: center; font-weight: 700; font-size: 11px; width: 190px; flex: none; }
 .qf-logo img { height: 56px; display: block; margin: 0 auto 4px; }
@@ -426,7 +427,7 @@ html, body { overflow-x: hidden; }
 .qf-to .qf-r { width: 30%; }
 .qf-title { text-align: center; font-size: 24px; font-weight: 800; letter-spacing: .06em; margin: 10px 0 2px; }
 .qf-intro { text-align: center; font-weight: 700; margin: 0 0 8px; }
-.qf-items th { background: #8b1538; color: #fff; text-align: center; font-size: 11px; padding: 5px 6px; }
+.qf-items th { background: #fff; color: #000; text-align: center; font-size: 11px; padding: 5px 6px; font-weight: 700; }
 .qf-items td { font-size: 11px; padding: 4px 6px; }
 .qf-items .qf-total td { font-weight: 800; font-size: 12.5px; background: #f3f5f8; }
 .qf-notes { margin: 10px 0 0; }
@@ -469,3 +470,19 @@ table.htbl.ctbl { min-width: 1080px; }
 .ctbl .btn.sm { padding: 5px 9px; white-space: nowrap; }
 body[data-route="customers"] .seg { max-width: 100%; overflow-x: auto; }
 body[data-route="customers"] .seg button { white-space: nowrap; }
+/* Ladie's Excel forms (Dec 18): after-service / parts quotation, statement of account */
+.qform { flex-wrap: wrap; }
+.qf-title.sm { font-size: 20px; margin-bottom: 8px; }
+.qf-dta { margin-bottom: 6px; }
+.qf-dta td.k { width: 70px; white-space: nowrap; }
+.qf-p { margin: 4px 0; }
+.mt8 { margin-top: 10px !important; }
+.qf-items .qf-gt td { border: 0; padding-top: 6px; font-weight: 800; font-size: 13px; color: #c00000; }
+.qf-items .qf-gt td.gtv { border-bottom: 3px double #000; }
+.qf-items .qf-gt.sub td { color: #000; font-size: 11px; font-weight: 600; padding-top: 2px; }
+.qf-items .qf-gt.sub td.gtv { border-bottom: 0; }
+.qf-items .qf-gt.blk td { color: #000; font-size: 12.5px; }
+.qf-svc th:nth-child(1) { width: 16%; } .qf-svc th:nth-child(2) { width: 14%; } .qf-svc th:nth-child(4) { width: 6%; } .qf-svc th:nth-child(5), .qf-svc th:nth-child(6) { width: 12%; } .qf-svc th:nth-child(7) { width: 13%; }
+.qf-kv { margin: 4px 0; } .qf-kv td { padding: 1px 4px; font-size: 11px; } .qf-kv td:first-child { width: 130px; white-space: nowrap; }
+.qf-soa th:nth-child(1) { width: 12%; } .qf-soa th:nth-child(5) { width: 6%; } .qf-soa th:nth-child(6), .qf-soa th:nth-child(7) { width: 12%; }
+.qf-sign.n3 { grid-template-columns: repeat(3, 1fr); }
