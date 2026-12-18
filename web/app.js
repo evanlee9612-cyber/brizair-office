@@ -937,41 +937,50 @@
 
   // customers
   VIEWS.customers = () => {
-    const q = S.q.cust || '';
+    const q = S.q.cust || '', tab = S.custTab || 'all', due = cleaningDue().length;
     return `
       <div class="row between wrap" style="margin-bottom:12px"><h1 style="margin:0">Customers</h1>
         <div class="btns"><button class="btn sm" data-go="hist">${ic('log')} Service history</button><button class="btn primary sm" data-act="install">${ic('plus')} New installation</button></div></div>
-      <div class="search">${ic('search')}<input id="qcust" placeholder="Search name, company, place, model or serial no." value="${esc(q)}" autocomplete="off"></div>
-      <div id="custRes">${custResults(q)}</div>`;
+      <div class="seg" style="margin-bottom:12px">${[['all', 'Customer records'], ['due', 'Cleaning due' + (due ? ' (' + due + ')' : '')], ['recent', 'Recent installations']].map(t => `<button class="${tab === t[0] ? 'on' : ''}" data-act="custTab" data-t="${t[0]}">${t[1]}</button>`).join('')}</div>
+      ${tab === 'all' ? `<div class="search">${ic('search')}<input id="qcust" placeholder="Search name, company, place, model or serial no." value="${esc(q)}" autocomplete="off"></div>` : ''}
+      <div id="custRes">${custResults(tab === 'all' ? q : '', tab)}</div>`;
   };
-  function custResults(q) {
+  const custCell = g => {
+    const last = g.rows.reduce((a, r) => (r.inst && r.inst > a ? r.inst : a), '');
+    return `<button class="hcell" data-go="cust/${encodeURIComponent(g.name)}"><b class="clip">${esc(g.name)}</b><span class="muted small">${g.rows.length} unit${g.rows.length === 1 ? '' : 's'}${last ? ' · ' + esc(fmtD(last, {year: 'numeric'})) : ''}</span></button>`;
+  };
+  function custResults(q, tab) {
     q = lc(q).trim();
     const t = today();
-    if (!q) {
+    if (tab === 'due') {
       const due = cleaningDue();
-      const recent = (D().customers || []).filter(c => c.inst).sort((a, b) => b.inst.localeCompare(a.inst)).slice(0, 10);
       return `<div class="card"><div class="card-h"><h2>Cleaning due (30 days)</h2><span class="muted small">${due.length}</span></div><div class="list">
-        ${due.slice(0, 30).map(c => `<button class="item" data-go="cust/${encodeURIComponent(c.c)}"><span class="grow"><div class="t clip">${esc(c.c)}</div><div class="s clip">${esc([c.m, c.l, c.isn ? 'SN ' + c.isn : ''].filter(Boolean).join(' · '))}</div></span>
-        <span class="r small" style="${c.nc < t ? 'color:var(--red);font-weight:700' : 'color:var(--ink-2)'}">${esc(fmtD(c.nc))}</span></button>`).join('') || '<div class="empty">Nothing due</div>'}</div></div>
-        <div class="card"><div class="card-h"><h2>Recent installations</h2></div><div class="list">
+        ${due.slice(0, 200).map(c => `<button class="item" data-go="cust/${encodeURIComponent(c.c)}"><span class="grow"><div class="t clip">${esc(c.c)}</div><div class="s clip">${esc([c.m, c.l, c.isn ? 'SN ' + c.isn : ''].filter(Boolean).join(' · '))}</div></span>
+        <span class="r small" style="${c.nc < t ? 'color:var(--red);font-weight:700' : 'color:var(--ink-2)'}">${esc(fmtD(c.nc))}</span></button>`).join('') || '<div class="empty">Nothing due</div>'}</div></div>`;
+    }
+    if (tab === 'recent') {
+      const recent = (D().customers || []).filter(c => c.inst).sort((a, b) => b.inst.localeCompare(a.inst)).slice(0, 30);
+      return `<div class="card"><div class="card-h"><h2>Recent installations</h2></div><div class="list">
         ${recent.map(c => `<button class="item" data-go="cust/${encodeURIComponent(c.c)}"><span class="grow"><div class="t clip">${esc(c.c)}</div><div class="s clip">${esc([c.m, c.l].filter(Boolean).join(' · '))}</div></span><span class="r muted small">${esc(fmtD(c.inst, {year: 'numeric'}))}</span></button>`).join('')}</div></div>`;
     }
+    const all = Array.from(custGroups().values());
+    if (!q) {
+      all.sort((a, b) => a.name.localeCompare(b.name, 'en', {numeric: true, sensitivity: 'base'}));
+      return `<div class="card"><div class="card-h"><h2>Customer's list</h2><span class="muted small">${all.length} customers · ${all.reduce((a, g) => a + g.rows.length, 0)} units</span></div><div class="hgrid">${all.map(custCell).join('') || '<div class="empty">No customers yet</div>'}</div></div>`;
+    }
     const words = q.split(/\s+/);
-    const hits = [];
-    custGroups().forEach(g => {
+    const hits = all.filter(g => {
       const text = lc(g.name + ' ' + Array.from(g.co).join(' ') + ' ' + Array.from(g.locs).join(' ') + ' ' + g.rows.map(r => [r.m, r.isn, r.osn, r.d].join(' ')).join(' '));
-      if (words.every(w => text.includes(w))) hits.push(g);
+      return words.every(w => text.includes(w));
     });
     hits.sort((a, b) => (lc(a.name).startsWith(words[0]) ? 0 : 1) - (lc(b.name).startsWith(words[0]) ? 0 : 1) || b.rows.length - a.rows.length);
     const qs = q.replace(/\s+/g, ''), sers = qs.length >= 4 ? serAll().filter(s => [s.isn, s.osn, s.psn].some(v => v && lc(v).replace(/\s+/g, '').includes(qs))) : [];
-    return (sers.length ? `<div class="card"><div class="card-h"><h2>Serial list (${sers.length})</h2></div><div class="list">${sers.slice(0, 20).map(serRow).join('')}</div></div>` : '') + `<div class="card"><div class="card-h"><h2>${hits.length} customer${hits.length === 1 ? '' : 's'}</h2></div><div class="list">
-      ${hits.slice(0, 80).map(g => `<button class="item" data-go="cust/${encodeURIComponent(g.name)}"><span class="avatar">${esc(initials(g.name))}</span>
-        <span class="grow"><div class="t clip">${esc(g.name)}</div><div class="s clip">${esc([Array.from(g.co)[0], Array.from(g.locs)[0]].filter(Boolean).join(' · '))}</div></span>
-        <span class="r muted small">${g.rows.length} unit${g.rows.length === 1 ? '' : 's'}</span></button>`).join('') || '<div class="empty">No customer found</div>'}</div></div>`;
+    return (sers.length ? `<div class="card"><div class="card-h"><h2>Serial list (${sers.length})</h2></div><div class="list">${sers.slice(0, 20).map(serRow).join('')}</div></div>` : '')
+      + `<div class="card"><div class="card-h"><h2>${hits.length} customer${hits.length === 1 ? '' : 's'}</h2></div><div class="hgrid">${hits.slice(0, 120).map(custCell).join('') || '<div class="empty">No customer found</div>'}</div></div>`;
   }
   VIEWS.customers.after = () => {
     const inp = $('#qcust');
-    inp && inp.addEventListener('input', () => { S.q.cust = inp.value; $('#custRes').innerHTML = custResults(inp.value); });
+    inp && inp.addEventListener('input', () => { S.q.cust = inp.value; $('#custRes').innerHTML = custResults(inp.value, 'all'); });
   };
 
   VIEWS.cust = name => {
@@ -980,7 +989,7 @@
     const t = today();
     const jobs = (D().schedule || []).filter(j => lc(j.customer) === lc(name)).sort((a, b) => b.date.localeCompare(a.date));
     const recs = (D().receivables || []).filter(r => lc(r.project).includes(lc(name).split(/\s+/)[0]));
-    const rows = g.rows.slice().sort((a, b) => (b.inst || '').localeCompare(a.inst || ''));
+    const rows = g.rows.slice().sort((a, b) => a.r - b.r);  // same order as the Excel tab
     return `
       <button class="btn ghost sm" data-go="customers" style="padding-left:0">${ic('left')} Customers</button>
       <h1>${esc(name)}</h1>
@@ -992,13 +1001,12 @@
         <button class="btn" data-act="install" data-cust="${esc(name)}">${ic('plus')} Add unit</button>
         <button class="btn" data-act="histFor" data-cust="${esc(name)}">${ic('log')} Service history</button>
       </div>
-      <div class="card"><div class="card-h"><h2>Units (${rows.length})</h2></div><div class="list">
-        ${rows.map(c => `<div class="item" style="align-items:flex-start">
-          <span class="grow"><div class="t">${esc(c.m || '(model?)')}${c.d ? ` <span class="muted small">${esc(c.d)}</span>` : ''}</div>
-            <div class="s">${esc([c.l, c.isn ? 'Indoor SN ' + c.isn : '', c.osn ? 'Outdoor SN ' + c.osn : ''].filter(Boolean).join(' · '))}</div>
-            <div class="s">Installed ${esc(fmtD(c.inst, {year: 'numeric'}) || '—')} · Last cleaning ${esc(fmtD(c.lc, {year: 'numeric'}) || '—')} · Next <b style="${c.nc && c.nc < t ? 'color:var(--red)' : ''}">${esc(fmtD(c.nc, {year: 'numeric'}) || '—')}</b></div>
-            ${c.rem ? `<div class="s">${esc(c.rem)}</div>` : ''}</span>
-          <button class="btn sm" data-act="cleanRow" data-r="${c.r}">${ic('spark')} Cleaned</button></div>`).join('')}</div></div>
+      <div class="card"><div class="card-h"><h2>Units (${rows.length})</h2><span class="muted small">Slide the table left / right to see all columns</span></div>
+        <div class="tbl-wrap" style="box-shadow:none"><table class="htbl ctbl"><thead><tr><th>#</th><th>Model</th><th>Description</th><th>Location</th><th>Indoor SN</th><th>Outdoor SN</th><th>Installed</th><th>Last cleaning</th><th>Next cleaning</th><th>Remarks</th><th></th></tr></thead><tbody>
+        ${rows.map((c, i) => `<tr><td class="muted">${i + 1}</td><td><b>${esc(c.m || '—')}</b></td><td>${esc(c.d || '')}</td><td>${esc(c.l || '')}</td><td class="mono">${esc(c.isn || '')}</td><td class="mono">${esc(c.osn || '')}</td>
+          <td class="nw">${esc(fmtD(c.inst, {year: 'numeric'}) || '—')}</td><td class="nw">${esc(fmtD(c.lc, {year: 'numeric'}) || '—')}</td><td class="nw"><b style="${c.nc && c.nc < t ? 'color:var(--red)' : ''}">${esc(fmtD(c.nc, {year: 'numeric'}) || '—')}</b></td>
+          <td>${esc(c.rem || '')}</td><td><button class="btn sm" data-act="cleanRow" data-r="${c.r}">${ic('spark')} Cleaned</button></td></tr>`).join('') || '<tr><td colspan="11"><div class="empty">No units</div></td></tr>'}
+        </tbody></table></div></div>
       <div class="card"><div class="card-h"><h2>Jobs</h2><button class="btn ghost sm" data-act="newJob" data-cust="${esc(name)}">+ Add</button></div><div class="list">${jobs.map(j => jobRow(j, true)).join('') || '<div class="empty">No jobs in the schedule</div>'}</div></div>
       ${recs.length ? `<div class="card"><div class="card-h"><h2>Receivables (name match)</h2></div><div class="list">${recs.map(arRow).join('')}</div></div>` : ''}`;
   };
@@ -1035,11 +1043,18 @@
   function histTabFor(cust) {
     const b = nk(cust), idx = HS.idx || [];
     if (b.length < 3) return '';
-    const g = idx.find(x => nk(x.c) === b) || idx.find(x => (x.names || []).some(n => nk(n) === b))
+    const g = idx.find(x => nk(x.c) === b) || idx.find(x => hGroup(x.c) && (nk(hLabel(x.c)) === b || nk(hGroup(x.c) + hLabel(x.c)) === b))
+      || idx.find(x => (x.names || []).some(n => nk(n) === b))
       || idx.find(x => { const a = nk(x.c); return a.length >= 4 && (b.startsWith(a) || (b.length >= 5 && a.startsWith(b))); });
     return g ? g.c : '';
   }
-  VIEWS.hist = arg => arg ? histCust(arg) : histIndex();
+  // company files (Besco, Clarkhills, Philexcel, Sinyang) come as 'GROUP › category › place' — one box per company, like the MAIN tab of each file
+  const HSEP = ' › ';
+  const hParts = c => String(c || '').split(HSEP);
+  const hGroup = c => { const p = hParts(c); return p.length > 1 ? p[0] : ''; };
+  const hCat = c => { const p = hParts(c); return p.length > 2 ? p.slice(1, -1).join(HSEP) : ''; };
+  const hLabel = c => hParts(c).slice(-1)[0];
+  VIEWS.hist = arg => arg && arg[0] === '@' ? histGroup(arg.slice(1)) : arg ? histCust(arg) : histIndex();
   VIEWS.hist.after = arg => {
     const inp = $('#qhist');
     inp && inp.addEventListener('input', () => { S.q.hist = inp.value; $('#histRes').innerHTML = histIdxList(inp.value); });
@@ -1053,13 +1068,33 @@
     return head + `<div class="search">${ic('search')}<input id="qhist" placeholder="Search customer, building or person" value="${esc(S.q.hist || '')}" autocomplete="off"></div>
       <div id="histRes">${histIdxList(S.q.hist || '')}</div>`;
   }
+  const hSub = g => `${g.n} line${g.n === 1 ? '' : 's'}${g.last ? ' · ' + esc(fmtD(g.last, {year: 'numeric'})) : ''}`;
+  const hCell = (g, showPath) => `<button class="hcell" data-go="hist/${encodeURIComponent(g.c)}"><b class="clip">${esc(hLabel(g.c))}</b>${showPath && hGroup(g.c) ? `<span class="muted small clip">${esc(hParts(g.c).slice(0, -1).join(HSEP))}</span>` : ''}<span class="muted small">${hSub(g)}</span></button>`;
+  const hSort = (a, b) => a.localeCompare(b, 'en', {numeric: true, sensitivity: 'base'});
   function histIdxList(q) {
-    const w = lc(q).trim().split(/\s+/).filter(Boolean);
-    const list = (HS.idx || []).filter(g => { const t = lc(g.c + ' ' + (g.names || []).join(' ')); return w.every(x => t.includes(x)); })
-      .sort((a, b) => a.c.localeCompare(b.c));
-    return `<div class="card"><div class="card-h"><h2>${list.length} customer${list.length === 1 ? '' : 's'}</h2></div><div class="hgrid">${list.map(g =>
-      `<button class="hcell" data-go="hist/${encodeURIComponent(g.c)}"><b class="clip">${esc(g.c)}</b><span class="muted small">${g.n} line${g.n === 1 ? '' : 's'}${g.last ? ' · ' + esc(fmtD(g.last, {year: 'numeric'})) : ''}</span></button>`).join('')
-      || '<div class="empty">No customer found</div>'}</div></div>`;
+    const w = lc(q).trim().split(/\s+/).filter(Boolean), all = HS.idx || [];
+    if (w.length) {
+      const list = all.filter(g => { const t = lc(g.c + ' ' + (g.names || []).join(' ')); return w.every(x => t.includes(x)); })
+        .sort((a, b) => (hGroup(a.c) ? 1 : 0) - (hGroup(b.c) ? 1 : 0) || hSort(a.c, b.c));
+      return `<div class="card"><div class="card-h"><h2>${list.length} found</h2></div><div class="hgrid">${list.slice(0, 300).map(g => hCell(g, true)).join('') || '<div class="empty">No customer found</div>'}</div></div>`;
+    }
+    const groups = new Map(), main = [];
+    all.forEach(g => { const k = hGroup(g.c); if (!k) { main.push(g); return; } const x = groups.get(k) || {k, places: 0, n: 0, last: ''}; x.places++; x.n += g.n; if (g.last > x.last) x.last = g.last; groups.set(k, x); });
+    main.sort((a, b) => hSort(a.c, b.c));
+    const gcell = x => `<button class="hcell hfold" data-go="hist/@${encodeURIComponent(x.k)}"><b class="clip">📁 ${esc(x.k)}</b><span class="muted small">${x.places} place${x.places === 1 ? '' : 's'} · ${x.n} lines${x.last ? ' · ' + esc(fmtD(x.last, {year: 'numeric'})) : ''}</span></button>`;
+    return (groups.size ? `<div class="card"><div class="card-h"><h2>Company files</h2><span class="muted small">${groups.size}</span></div><div class="hgrid">${Array.from(groups.values()).map(gcell).join('')}</div></div>` : '')
+      + `<div class="card"><div class="card-h"><h2>Customer's list</h2><span class="muted small">${main.length}</span></div><div class="hgrid">${main.map(g => hCell(g)).join('') || '<div class="empty">No customer found</div>'}</div></div>`;
+  }
+  /** one company file (e.g. BESCO): places grouped like the MAIN tab of that Excel file (Elim 1, Elim 2A, …) */
+  function histGroup(G) {
+    const back = `<button class="btn ghost sm" data-go="hist" style="padding-left:0">${ic('left')} Service history</button>`;
+    if (!HS.idx) { histLoad(''); return back + `<h1>${esc(G)}</h1><div class="empty" style="padding:40px 0">Loading…</div>`; }
+    const list = HS.idx.filter(g => hGroup(g.c) === G), cats = new Map();
+    list.forEach(g => { const k = hCat(g.c); if (!cats.has(k)) cats.set(k, []); cats.get(k).push(g); });
+    const n = list.reduce((a, g) => a + g.n, 0);
+    return back + `<div class="row between wrap"><h1 style="margin:0">${esc(G)}</h1><span class="muted small">${list.length} place${list.length === 1 ? '' : 's'} · ${n} lines</span></div>
+      <div class="btns" style="margin:10px 0 12px"><button class="btn primary sm" data-act="histAdd" data-cust="${esc(G + HSEP)}">${ic('plus')} New line</button></div>
+      ${Array.from(cats.entries()).map(([k, gs]) => `<div class="card"><div class="card-h"><h2>${esc(k || G)}</h2><span class="muted small">${gs.length}</span></div><div class="hgrid">${gs.map(g => hCell(g)).join('')}</div></div>`).join('') || '<div class="card"><div class="empty">Nothing here</div></div>'}`;
   }
   const H_COLS = [['date', 'Date'], ['name', 'Name / ACU location'], ['svc', 'Service / complaint'], ['find', 'Technical findings'], ['model', 'Model'],
     ['work', 'Work done'], ['tech', 'Technicians'], ['qty', 'Qty'], ['amount', 'Amount'], ['total', 'Total'], ['pay', 'Payment status']];
@@ -1092,11 +1127,12 @@
     return `<table class="htbl"><thead><tr>${H_COLS.map(k => `<th class="h-${k[0]}">${k[1]}</th>`).join('')}</tr></thead><tbody>${body || `<tr><td colspan="${n}"><div class="empty">No lines yet</div></td></tr>`}</tbody></table>`;
   }
   function histCust(c) {
-    const back = `<button class="btn ghost sm" data-go="hist" style="padding-left:0">${ic('left')} Service history</button>`;
+    const G = hGroup(c), back = `<button class="btn ghost sm" data-go="${G ? 'hist/@' + encodeURIComponent(G) : 'hist'}" style="padding-left:0">${ic('left')} ${esc(G || 'Service history')}</button>`;
+    const title = G ? `<div class="muted small" style="margin-bottom:2px">${esc(hParts(c).slice(0, -1).join(HSEP))}</div><h1 style="margin:0">${esc(hLabel(c))}</h1>` : `<h1 style="margin:0">${esc(c)}</h1>`;
     if (!HS.idx) histLoad('');
-    if (!HS.rows[c]) { histLoad(c); return back + `<h1>${esc(c)}</h1><div class="empty" style="padding:40px 0">Loading…</div>`; }
+    if (!HS.rows[c]) { histLoad(c); return back + title + `<div class="empty" style="padding:40px 0">Loading…</div>`; }
     const n = HS.rows[c].filter(x => !x.head).length, cg = custGroups(), cust = cg.get(c) ? c : Array.from(cg.keys()).find(k => histTabFor(k) === c);
-    return back + `<div class="row between wrap"><h1 style="margin:0">${esc(c)}</h1><span class="muted small">${n} line${n === 1 ? '' : 's'}</span></div>
+    return back + `<div class="row between wrap"><div>${title}</div><span class="muted small">${n} line${n === 1 ? '' : 's'}</span></div>
       <div class="btns" style="margin:10px 0 12px">
         <button class="btn primary" data-act="histAdd" data-cust="${esc(c)}">${ic('plus')} Add line</button>
         <button class="btn" data-act="histOrder">⇅ ${S.histOld ? 'Oldest first' : 'Newest first'}</button>
@@ -2368,6 +2404,7 @@
     calNav: el => { const [y, m] = S.calYM.split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 + +el.dataset.n, 1)); S.calYM = d.toISOString().slice(0, 7); S.calSel = S.calYM + '-01'; if (S.calYM === today().slice(0, 7)) S.calSel = today(); render(); },
     calToday: () => { S.calYM = today().slice(0, 7); S.calSel = today(); render(); },
     calMode: el => { S.calMode = el.dataset.m; LS.set('brz_calmode', S.calMode); render(); },
+    custTab: el => { S.custTab = el.dataset.t; render(); },
     stockKind: el => { if (S.stockKind !== el.dataset.k) S.q.stock = ''; S.stockKind = el.dataset.k; render(); },
     stockFilter: el => { S.stockFilter = el.dataset.f; render(); },
     stockItem: el => {
@@ -2865,8 +2902,10 @@
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.t && Date.now() - (S._lastRefresh || 0) > 120000) { S._lastRefresh = Date.now(); refresh(true); } });
 
   /** one-time "What's new" popup — change NOTICE.id to show a new one; each phone shows it until "Got it" */
-  const NOTICE = {id: '2026-11-28', who: ['Ladie'], go: 'schedule', goLabel: 'Open schedule', title: 'What’s new (Nov 28)', items: [
-    ['⚠️ Moved jobs: mark Done on the new day', 'When a job is moved, the old one stays “Moved” and the new date has its own job. Mark Done and write the charge only on the new job. If you tap Done on the old job, a warning shows now.']]};
+  const NOTICE = {id: '2026-12-18', who: ['Ladie'], go: 'customers', goLabel: 'Open customers', title: 'What’s new (Dec 18)', items: [
+    ['📦 Parts = your December file', 'Stock now matches your PARTS INVENTORY DECEMBER 2026 (533 pcs). Your 29 December IN / OUT are in each part’s moves, 11 new parts were added, and prices / LG cost follow your file. Old parts that are not in your file now show 0 (names kept).'],
+    ['🛠️ Service history = your 5 AS Summary files', 'The main list is your AS SUMMARY REPORT. Besco, Clarkhills, Philexcel and Sinyang Mugs are 📁 folders on top — tap one to see the same boxes as the MAIN tab of that file (Elim 1, Elim 2A, Villa 1-9 …).'],
+    ['👥 Customers = boxes like your Excel', 'Customer names are the same as the MAIN list of your Customers Records file. Tap a box to see all units in one table. “Cleaning due” and “Recent installations” are the buttons on top.']]};
   const noticeForMe = () => !NOTICE.who || (S.me && NOTICE.who.some(w => lc(S.me.name).startsWith(lc(w))));
   /** shows after login / start; if another window (help, a form) is open or she is typing, it waits and tries again */
   function showNotice(tries) {

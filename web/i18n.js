@@ -3,6 +3,15 @@
 (function () {
   'use strict';
   const KO = {
+    // Dec 18: Ladie's new files (parts Dec, 5 AS Summary, Customers Records) + customer boxes
+    'What’s new (Dec 18)': '새로 바뀐 것 (12/18)', 'Open customers': '고객 화면 열기', 'Company files': '회사 파일', "Customer's list": '손님 목록', 'Customer records': '고객 기록',
+    'Cleaning due': '청소 예정', 'Last cleaning': '마지막 청소', 'Next cleaning': '다음 청소', 'Slide the table left / right to see all columns': '표를 좌우로 밀면 모든 칸이 보여요',
+    '📦 Parts = your December file': '📦 부품 = 12월 파일 그대로',
+    'Stock now matches your PARTS INVENTORY DECEMBER 2026 (533 pcs). Your 29 December IN / OUT are in each part’s moves, 11 new parts were added, and prices / LG cost follow your file. Old parts that are not in your file now show 0 (names kept).': '재고가 PARTS INVENTORY DECEMBER 2026과 같아요 (533개). 12월 입출고 29건은 부품별 기록에 있고, 새 부품 11개 추가, 손님가·LG 원가도 파일대로 바꿨어요. 파일에 없는 옛 부품은 0으로 (이름은 남김).',
+    '🛠️ Service history = your 5 AS Summary files': '🛠️ 서비스 기록 = AS Summary 파일 5개',
+    'The main list is your AS SUMMARY REPORT. Besco, Clarkhills, Philexcel and Sinyang Mugs are 📁 folders on top — tap one to see the same boxes as the MAIN tab of that file (Elim 1, Elim 2A, Villa 1-9 …).': '기본 목록은 AS SUMMARY REPORT예요. 베스코·클락힐스·필엑셀·신양은 위쪽 📁 폴더 — 누르면 그 파일 MAIN 탭과 같은 칸(Elim 1, Elim 2A, Villa 1-9 …)이 나와요.',
+    '👥 Customers = boxes like your Excel': '👥 고객 = 엑셀처럼 칸으로',
+    'Customer names are the same as the MAIN list of your Customers Records file. Tap a box to see all units in one table. “Cleaning due” and “Recent installations” are the buttons on top.': '손님 이름은 Customers Records 파일 MAIN 목록과 같아요. 칸을 누르면 기계 전체가 한 표로 나와요. “청소 예정”·“최근 설치”는 위쪽 버튼이에요.',
     // service history (Nov 24)
     'What’s new (Nov 24)': '새로 바뀐 것 (11/24)', '💵 Payment saved only once': '💵 입금은 한 번만 저장돼요',
     'Ladie and Jheena both saved Gemik Clark’s ₱5,500 today, so it shows as ₱11,000 paid. From now on, “Save payment” checks the latest balance first. If someone already saved it, you will see “Already paid”.': '오늘 Gemik Clark ₱5,500을 Ladie와 Jheena가 둘 다 저장해서 ₱11,000 받은 것으로 보여요. 이제 “입금 저장”을 누르면 최신 잔액을 먼저 확인해요. 누가 이미 저장했으면 “이미 받았어요”가 나와요.',
