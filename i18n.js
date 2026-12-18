@@ -3,6 +3,20 @@
 (function () {
   'use strict';
   const KO = {
+    // Dec 18 (2): Ladie's quotation + SOA Excel forms
+    'Open quotes': '견적서 열기', '📄 Quotation & SOA = your 4 Excel forms': '📄 견적서·SOA = 엑셀 양식 4개 그대로',
+    'New quotation → choose the form on top: ACU (aircon units), After-service (cleaning / repair) or Parts. “Save & print / PDF” gives the same layout as your Excel. “SOA” in Service SOA and “Statement” in Money now print your Statement of Account form.': '새 견적서 → 맨 위에서 양식 선택: 에어컨(ACU)·애프터서비스(청소·수리)·부품. “저장 후 인쇄 / PDF”를 누르면 엑셀과 같은 모양으로 나와요. 서비스 SOA의 “SOA”와 돈 화면의 “Statement”도 엑셀 Statement of Account 양식으로 인쇄돼요.',
+    'Form': '양식', 'ACU (aircon units)': '에어컨(ACU)', 'After-service': '애프터서비스',
+    'AFTER-SERVICE QUOTATION — cleaning, repair, freon (your “Quotation for After Service” Excel).': 'AS 견적 — 청소·수리·냉매 (엑셀 “Quotation for After Service” 양식)',
+    'QUOTATION FOR AIRCON PARTS (your “Quotation form Parts” Excel).': '부품 견적 (엑셀 “Quotation form Parts” 양식)',
+    'QUOTATION for aircon units + installation (your “NEW QUOTE FOR ACU 2026” Excel).': '에어컨+설치 견적 (엑셀 “NEW QUOTE FOR ACU 2026” 양식)',
+    'Valid for seven (7) days — printed on the form.': '유효 기간 7일 — 양식에 인쇄돼요.',
+    'Cleaning / freon prices on these buttons are from your Excel form — change the price if needed.': '버튼의 청소·냉매 가격은 엑셀 양식 그대로예요 — 필요하면 가격을 바꾸세요.',
+    'BRIZAIR after-service terms (valid 7 days, payment 50/50, 5-day warranty, remarks) are always printed.': 'BRIZAIR AS 조건(유효 7일·결제 50/50·5일 보증·비고)은 항상 인쇄돼요.',
+    'BRIZAIR parts terms (no warranty, delivery 3-5 days / back order 30-45 days, valid 7 days, payment 50/50) are always printed.': 'BRIZAIR 부품 조건(보증 없음·재고 있으면 3~5일 / 주문 30~45일·유효 7일·결제 50/50)은 항상 인쇄돼요.',
+    'No items yet — tap “+ Split Type” (or another button) or add parts from stock.': '아직 품목 없음 — “+ Split Type” 같은 버튼을 누르거나 재고에서 부품을 넣으세요.',
+    'No items yet — add parts from stock or tap “+ Other line”.': '아직 품목 없음 — 재고에서 부품을 넣거나 “+ 기타 줄”을 누르세요.',
+    'Model / type': '모델 / 종류', 'ACU location': '에어컨 위치', 'Price ₱': '가격 ₱', 'Model (customer unit)': '모델 (손님 기계)', 'Part #': '부품 번호', 'Parts description': '부품 설명',
     // Dec 18: Ladie's new files (parts Dec, 5 AS Summary, Customers Records) + customer boxes
     'What’s new (Dec 18)': '새로 바뀐 것 (12/18)', 'Open customers': '고객 화면 열기', 'Company files': '회사 파일', "Customer's list": '손님 목록', 'Customer records': '고객 기록',
     'Cleaning due': '청소 예정', 'Last cleaning': '마지막 청소', 'Next cleaning': '다음 청소', 'Slide the table left / right to see all columns': '표를 좌우로 밀면 모든 칸이 보여요',

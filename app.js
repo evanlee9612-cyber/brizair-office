@@ -1380,19 +1380,31 @@
       ${tab === 'paid' ? `<div class="card"><div class="list">${paid.map(svcRow).join('') || '<div class="empty">—</div>'}</div></div>` : ''}
       <p class="muted small mt">How to use: open a service / cleaning job → “Set charge” (or “No charge” for warranty). When the customer pays → “Payment received”. “SOA” prints the statement for one customer, “Collection list” prints all unpaid.</p>`;
   };
+  /** STATEMENT OF ACCOUNT for service / cleaning jobs — Ladie's “Statement of Account” Excel form */
   function svcSoaDoc(name) {
     const js = (D().schedule || []).filter(j => lc(j.customer) === lc(name) && j.charge > 0 && jBal(j) > 0 && j.status !== 'Cancelled').sort((a, b) => (a.date || '').localeCompare(b.date || ''));
-    const tot = js.reduce((s, j) => s + jBal(j), 0);
-    const work = j => (String(j.notes || '').match(/Work Done:\s*([^/]+)/i) || [])[1] || '';
-    return `<div class="doc">${letterhead()}<h3>STATEMENT OF ACCOUNT — ACU SERVICES & CLEANING</h3>
-      <table class="noline" style="margin-bottom:10px"><tr><td><b>To:</b> ${esc(name)}</td><td class="r"><b>Date:</b> ${esc(fmtMDY(today()))}</td></tr></table>
-      <table><thead><tr><th>Date</th><th>Service</th><th>Location / Units</th><th>Work done</th><th class="r">Amount</th><th class="r">Paid</th><th class="r">Balance</th></tr></thead>
-      <tbody>${js.map(j => `<tr><td>${esc(fmtMDY(j.date))}</td><td>${esc(j.job)}</td><td>${esc([j.location, j.units].filter(Boolean).join(' · '))}</td><td>${esc(work(j).trim())}</td>
-        <td class="r">${money(j.charge)}</td><td class="r">${j.paid ? money(j.paid) : ''}</td><td class="r">${money(jBal(j))}</td></tr>`).join('')}
-        <tr><td colspan="6" class="r"><b>TOTAL BALANCE DUE (PHP)</b></td><td class="r"><b>${money(tot)}</b></td></tr></tbody></table>
-      <p style="margin-top:14px">Kindly settle the balance at your earliest convenience. Thank you for your business.</p>
-      <div class="sig" style="grid-template-columns:1fr 1fr"><div>Prepared by<br><b>${esc(S.me ? S.me.name : '')}</b></div><div>Received by (customer)</div></div></div>`;
+    const charged = js.reduce((s, j) => s + (+j.charge || 0), 0), tot = js.reduce((s, j) => s + jBal(j), 0), paid = charged - tot;
+    const work = j => ((String(j.notes || '').match(/Work Done:\s*([^/]+)/i) || [])[1] || '').trim();
+    const g = custGroups().get(name), addr = g ? Array.from(g.locs || [])[0] || '' : '';
+    // qty from the units text ("3 units" → 3); unit price only when the charge divides evenly
+    const qp = j => { const n = +((String(j.units || '').match(/^\s*(\d+)\b/) || [])[1] || 1) || 1, up = j.charge / n; return Math.abs(Math.round(up * 100) - up * 100) < 1e-6 ? [n, up] : [1, j.charge]; };
+    const sums = paid > 0.005 ? [['Total charges', money(charged), 'sub'], ['Less: payment received', '(' + money(paid) + ')', 'sub'], ['GRAND TOTAL (balance due)', money(tot)]] : [['GRAND TOTAL', money(tot)]];
+    return `<div class="doc qf">${bzHead()}<div class="qf-title">STATEMENT OF ACCOUNT</div>
+      ${qfTo(today(), esc(name), addr)}
+      <table class="qf-items qf-soa"><thead><tr><th>Date Serviced</th><th>ACU Location</th><th>Model/Type of Aircon</th><th>Particulars</th><th>Qty</th><th>Unit Price</th><th>Total Price</th></tr></thead>
+      <tbody>${js.map(j => { const [n, up] = qp(j); return `<tr><td class="c">${esc(fmtMDY(j.date))}</td><td class="c">${esc(j.location || '')}</td><td class="c">${esc(j.units || '')}</td>
+        <td>${esc([j.job, work(j)].filter(Boolean).join(' — '))}</td><td class="c">${n}</td><td class="r">${money(up)}</td><td class="r">${money(j.charge)}</td></tr>`; }).join('')}
+        ${gtRows(6, 0, sums)}</tbody></table>
+      ${bzPayFoot(true)}</div>`;
   }
+  /** bottom of both SOA forms: payment details (+ warranty / VAT remarks for services), contact line, 3 signatures */
+  const bzPayFoot = svc => `<p class="qf-p mt8"><b>Payment Details:</b></p>
+      <table class="noline qf-kv"><tr><td>Mode of Payment:</td><td><b>Cash/Check</b></td></tr><tr><td>Check Payable to:</td><td><b>Brizair Corp.</b></td></tr></table>
+      ${svc ? `<div class="qf-sec"><b>Warranty Terms:</b><ul><li>Five (5)-day warranty from service completion applies to labor and replaced parts, covering defects related to the repair work performed.</li>
+        <li>Warranty coverage on parts is subject to the cause of the defect.</li><li>Damages arising from natural disasters, electrical faults, corrosion, insect damage or other excluded causes are not covered under this warranty.</li></ul></div>
+      <div class="qf-sec"><b>Remarks:</b><ul><li>All charges are exclusive of VAT</li></ul></div>` : ''}
+      <p class="qf-p mt8"><b>For further inquiries, please feel free to contact our office</b></p>
+      ${bzSign(SIGN_SVC)}`;
   function svcListDoc() {
     const js = svcUnpaid().sort((a, b) => lc(a.customer).localeCompare(lc(b.customer)) || (a.date || '').localeCompare(b.date || ''));
     const tot = js.reduce((s, j) => s + jBal(j), 0);
@@ -1470,8 +1482,17 @@
   }
 
   // quotes & forms
+  // quotation forms = Ladie's Excel files (Dec 18): acu = NEW QUOTE FOR ACU 2026, as = Quotation for After Service, parts = Quotation form Parts
+  const QFORMS = [['acu', 'ACU (aircon units)'], ['as', 'After-service'], ['parts', 'Parts']];
+  const qForm = q => (q && (q.form === 'as' || q.form === 'parts')) ? q.form : 'acu';
+  // quick lines [model, description, unit, price] — after-service prices are the ones in Ladie's form (staff can change them)
+  const QADD = {
+    acu: [['', '10ft Basic Installation', 'Unit', ''], ['', 'Indoor & Outdoor Bracket', 'Set', ''], ['', 'Dismantle Old ACU', 'Unit', ''], ['', 'Excess Pipes', 'Meter', '']],
+    as: [['Split Type', 'General Cleaning Indoor and Outdoor Unit', '', 1500], ['Window Type', 'General Cleaning', '', 1200], ['1 Way Ceiling Cassette', 'General Cleaning Indoor and Outdoor Unit', '', 2500],
+      ['4 Way Ceiling Cassette', 'General Cleaning Indoor and Outdoor Unit', '', 3000], ['', 'Charging Freon/kg', '', 2000]],
+    parts: []};
   const docRow = q => `<button class="item" data-go="quote/${esc(q.no)}"><span class="grow"><div class="t clip">${esc(q.no)} · ${esc(q.customer)}</div>
-          <div class="s clip">${esc([fmtD(q.date, {year: 'numeric'}), q.project, q.by].filter(Boolean).join(' · '))}</div></span>
+          <div class="s clip">${esc([(q.type || 'quote') === 'quote' && q.data && qForm(q.data) !== 'acu' ? (qForm(q.data) === 'as' ? 'After-service' : 'Parts') : '', fmtD(q.date, {year: 'numeric'}), q.project, q.by].filter(Boolean).join(' · '))}</div></span>
           <span class="r"><div class="num" style="font-weight:800">${peso(q.total)}</div><span class="pill p-${esc(String(q.status).replace(/\s/g, ''))}">${esc(q.status)}</span></span></button>`;
   VIEWS.quotes = () => {
     const all = (D().quotes || []).slice().sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.no.localeCompare(a.no));
@@ -1493,42 +1514,47 @@
     const ex = !isNew ? (D().quotes || []).find(q => q.no === arg) : null;
     if (!isNew && !ex) return `<button class="btn ghost" data-go="quotes">${ic('left')} Quotes</button><div class="card mt"><div class="empty">Quotation not found</div></div>`;
     let q;
-    if (ex) q = Object.assign(JSON.parse(JSON.stringify(ex.data || {})), {no: ex.no, status: ex.status, type: ex.type || 'quote'});
+    if (S.qdKeep === arg && S.qd) q = S.qd;
+    else if (ex) q = Object.assign(JSON.parse(JSON.stringify(ex.data || {})), {no: ex.no, status: ex.status, type: ex.type || 'quote'});
     else if (arg.startsWith('fromq:')) {
       const src = (D().quotes || []).find(x => x.no === decodeURIComponent(arg.slice(6)));
       q = Object.assign(newQuote('', 'invoice'), src ? JSON.parse(JSON.stringify(src.data || {})) : {}, {no: '', status: '', type: 'invoice', date: today(), by: S.me ? S.me.name : '', quoteRef: src ? src.no : ''});
       q.due = ''; q.pay = LS.get('brz_paydetails', '');
     } else q = newQuote(arg.includes(':') ? decodeURIComponent(arg.split(':').slice(1).join(':')) : '', arg.startsWith('newinv') ? 'invoice' : 'quote');
-    S.qd = q;
-    const inv = q.type === 'invoice';
+    S.qd = q; S.qdKeep = null; S.qdArg = arg;
+    const inv = q.type === 'invoice', F = inv ? 'acu' : qForm(q);
     S.docTab = inv ? 'invoice' : 'quote';
     return `
       <button class="btn ghost sm" data-go="quotes" style="padding-left:0">${ic('left')} ${inv ? 'Invoices' : 'Quotes'}</button>
       <div class="row between wrap"><h1>${ex ? esc(ex.no) : inv ? 'New invoice' : 'New quotation'}</h1>${ex ? `<span class="pill p-${esc(String(ex.status).replace(/\s/g, ''))}">${esc(ex.status)}</span>` : ''}</div>
       ${inv ? `<p class="muted small" style="margin-top:0">Temporary invoice layout — it will be changed to BRIZAIR's own invoice form.</p>` : ''}
+      ${inv ? '' : `<div class="card"><h2 style="margin-bottom:8px">Form</h2><div class="seg qform">${QFORMS.map(f => `<button class="${F === f[0] ? 'on' : ''}" data-act="qForm" data-f="${f[0]}">${f[1]}</button>`).join('')}</div>
+        <p class="muted small" style="margin:8px 0 0">${F === 'as' ? 'AFTER-SERVICE QUOTATION — cleaning, repair, freon (your “Quotation for After Service” Excel).' : F === 'parts' ? 'QUOTATION FOR AIRCON PARTS (your “Quotation form Parts” Excel).' : 'QUOTATION for aircon units + installation (your “NEW QUOTE FOR ACU 2026” Excel).'}</p></div>`}
       <div class="card"><h2 style="margin-bottom:12px">Customer</h2>
         <div class="f pick"><label>Customer name *</label><input id="q_customer" value="${esc(q.customer)}" autocomplete="off" placeholder="Type to search existing customers"><div class="pick-list hidden" id="q_pick"></div></div>
         <div class="f2"><div class="f"><label>Company</label><input id="q_company" value="${esc(q.company)}"></div><div class="f"><label>Contact person</label><input id="q_attn" value="${esc(q.attn)}"></div></div>
         <div class="f"><label>Address</label><input id="q_address" value="${esc(q.address)}"></div>
         <div class="f2"><div class="f"><label>Phone</label><input id="q_phone" value="${esc(q.phone)}" inputmode="tel"></div><div class="f"><label>Email</label><input id="q_email" value="${esc(q.email)}" inputmode="email"></div></div>
-        <div class="f"><label>${inv ? 'Project / subject' : 'Project site'}</label><input id="q_project" value="${esc(q.project)}" placeholder="${inv ? 'e.g. Supply and installation of 2 units split type' : 'e.g. Dia Town Commercial Bldg. 2nd Flr'}"></div>
+        ${inv || F === 'acu' ? `<div class="f"><label>${inv ? 'Project / subject' : 'Project site'}</label><input id="q_project" value="${esc(q.project)}" placeholder="${inv ? 'e.g. Supply and installation of 2 units split type' : 'e.g. Dia Town Commercial Bldg. 2nd Flr'}"></div>` : ''}
         ${inv ? `<div class="f2"><div class="f"><label>Invoice date</label><input id="q_date" type="date" value="${esc(q.date)}"></div><div class="f"><label>Due date</label><input id="q_due" type="date" value="${esc(q.due || '')}"></div></div>
           <div class="f2"><div class="f"><label>Customer P.O. no.</label><input id="q_po" value="${esc(q.po || '')}"></div><div class="f"><label>Payment terms</label><input id="q_termsShort" value="${esc(q.termsShort || '')}" placeholder="e.g. 30 days, COD"></div></div>
           <div class="f2"><div class="f"><label>Customer TIN</label><input id="q_tin" value="${esc(q.tin || '')}"></div><div class="f"><label>Business style</label><input id="q_style" value="${esc(q.style || '')}"></div></div>
           ${q.quoteRef ? `<p class="muted small">From quotation ${esc(q.quoteRef)}</p>` : ''}`
+        : F !== 'acu' ? `<div class="f"><label>Date</label><input id="q_date" type="date" value="${esc(q.date)}"></div><p class="muted small" style="margin:0">Valid for seven (7) days — printed on the form.</p>`
         : `<div class="f2"><div class="f"><label>Date</label><input id="q_date" type="date" value="${esc(q.date)}"></div><div class="f"><label>Valid until</label><input id="q_validUntil" type="date" value="${esc(q.validUntil || '')}"></div></div>${q.valid ? `<p class="muted small">Old “valid for”: ${esc(q.valid)}</p>` : ''}`}
       </div>
       <div class="card"><div class="card-h"><h2>Items</h2></div>
         <div class="f pick" style="margin-bottom:10px"><input id="q_add" placeholder="➕ Add from stock: type model or part…" autocomplete="off"><div class="pick-list hidden" id="q_addpick"></div></div>
         <div class="qitems" id="q_items"></div>
-        <div class="btns" style="margin-top:10px">${[['10ft Basic Installation', 'Unit'], ['Indoor & Outdoor Bracket', 'Set'], ['Dismantle Old ACU', 'Unit'], ['Excess Pipes', 'Meter']].map(x => `<button class="btn sm" data-act="qAddLine" data-d="${x[0]}" data-u="${x[1]}">+ ${x[0]}</button>`).join('')}<button class="btn sm" data-act="qAddLine" data-d="" data-u="">+ Other line</button></div>
+        <div class="btns" style="margin-top:10px">${QADD[F].map(x => `<button class="btn sm" data-act="qAddLine" data-m="${esc(x[0])}" data-d="${esc(x[1])}" data-u="${esc(x[2])}" data-p="${x[3]}">+ ${esc(x[0] || x[1])}</button>`).join('')}<button class="btn sm" data-act="qAddLine" data-d="" data-u="">+ Other line</button></div>
+        ${F === 'as' ? '<p class="muted small" style="margin:6px 0 0">Cleaning / freon prices on these buttons are from your Excel form — change the price if needed.</p>' : ''}
         <div class="f2 mt"><div class="f"><label>Discount (₱)</label><input id="q_disc" inputmode="decimal" value="${q.discount || ''}" placeholder="0"></div>
           <div class="f"><label>VAT</label><select id="q_vat">${[['none', inv ? 'No VAT line' : 'Excluding VAT (BRIZAIR form)'], ['incl', 'Prices include 12% VAT'], ['add', 'Add 12% VAT']].map(v => `<option value="${v[0]}" ${q.vat === v[0] ? 'selected' : ''}>${v[1]}</option>`).join('')}</select></div></div>
         <div class="qtot" id="q_tot"></div>
       </div>
       ${inv ? `<div class="card"><div class="f"><label>Payment details (bank / GCash) — printed on the invoice</label><textarea id="q_pay" placeholder="e.g. BDO · Account name: BRIZAIR CORP · Account no. ...">${esc(q.pay || '')}</textarea><div class="hint">Saved on this phone for the next invoice.</div></div>
         ${!ex ? `<label class="row small" style="font-weight:600"><input type="checkbox" id="q_ar" checked> Also add to Money (receivables) so payments are tracked</label>` : ''}</div>` : ''}
-      <div class="card"><div class="f" style="margin:0"><label>${inv ? 'Notes & terms (printed at the bottom)' : 'Extra notes (printed above the terms)'}</label><textarea id="q_terms" placeholder="${inv ? 'e.g. payment terms, delivery, warranty' : 'e.g. Free 1st cleaning · Delivery within 7 days'}">${esc(q.terms)}</textarea>${inv ? '' : '<div class="hint">BRIZAIR terms and conditions (delivery, warranty, exclusions, payment 50/30/20) are always printed.</div>'}</div></div>
+      <div class="card"><div class="f" style="margin:0"><label>${inv ? 'Notes & terms (printed at the bottom)' : 'Extra notes (printed above the terms)'}</label><textarea id="q_terms" placeholder="${inv ? 'e.g. payment terms, delivery, warranty' : 'e.g. Free 1st cleaning · Delivery within 7 days'}">${esc(q.terms)}</textarea>${inv ? '' : `<div class="hint">${F === 'as' ? 'BRIZAIR after-service terms (valid 7 days, payment 50/50, 5-day warranty, remarks) are always printed.' : F === 'parts' ? 'BRIZAIR parts terms (no warranty, delivery 3-5 days / back order 30-45 days, valid 7 days, payment 50/50) are always printed.' : 'BRIZAIR terms and conditions (delivery, warranty, exclusions, payment 50/30/20) are always printed.'}</div>`}</div></div>
       <div class="btns mt savebar">
         <button class="btn primary" data-act="qSave">${ic('check')} Save</button>
         <button class="btn" data-act="qSave" data-print="1">${ic('print')} Save & print / PDF</button>
@@ -1538,7 +1564,7 @@
   };
   function newQuote(cust, type) {
     const g = cust ? custGroups().get(cust) : null;
-    return {type: type || 'quote', due: '', po: '', termsShort: '', tin: '', style: '', pay: type === 'invoice' ? LS.get('brz_paydetails', '') : '', customer: cust || '', company: g ? Array.from(g.co)[0] || '' : '', address: g ? Array.from(g.locs)[0] || '' : '', attn: '', phone: '', email: '',
+    return {type: type || 'quote', form: type === 'invoice' ? '' : LS.get('brz_qform', 'acu'), due: '', po: '', termsShort: '', tin: '', style: '', pay: type === 'invoice' ? LS.get('brz_paydetails', '') : '', customer: cust || '', company: g ? Array.from(g.co)[0] || '' : '', address: g ? Array.from(g.locs)[0] || '' : '', attn: '', phone: '', email: '',
       project: '', date: today(), valid: '', validUntil: '', items: [], discount: 0, vat: type === 'invoice' ? 'incl' : 'none', terms: '', by: S.me ? S.me.name : ''};
   }
   function qCalc(q) {
@@ -1556,16 +1582,20 @@
   }
   function qRender() {
     const q = S.qd; if (!q || !$('#q_items')) return;
-    $('#q_items').innerHTML = q.items.map((it, i) => `<div class="qline" data-i="${i}">
-      <div class="model"><small>Model</small><input data-f="model" value="${esc(it.model || '')}"></div>
-      <div><small>Unit</small><input data-f="unit" value="${esc(it.unit || '')}" list="dlqunit"></div>
-      <button class="iconbtn" data-act="qDel" data-i="${i}" aria-label="Remove">${ic('x')}</button>
-      <div class="desc"><small>Description</small><input data-f="desc" value="${esc(it.desc)}"></div>
-      <div><small>Qty</small><input data-f="qty" inputmode="numeric" value="${esc(it.qty)}"></div>
-      <div><small>SRP ₱</small><input data-f="srp" inputmode="decimal" value="${esc(it.srp || '')}"></div>
-      <div><small>Unit price ₱</small><input data-f="price" inputmode="decimal" value="${esc(it.price)}"></div>
-      <div class="amt"><small>Amount</small>${money((+it.qty || 0) * (+it.price || 0))}</div></div>`).join('') + dl('dlqunit', ['Unit', 'Set', 'Meter', 'Pc', 'Lot']);
-    if (!q.items.length) $('#q_items').innerHTML = '<div class="empty">No items yet — add from stock or tap “+ 10ft Basic Installation”.</div>';
+    const F = q.type === 'invoice' ? 'acu' : qForm(q);
+    const inp = (it, f, label, cls, mode) => `<div${cls ? ` class="${cls}"` : ''}><small>${label}</small><input data-f="${f}" value="${esc(it[f] == null ? '' : it[f])}"${mode ? ` inputmode="${mode}"` : ''}${f === 'unit' ? ' list="dlqunit"' : ''}></div>`;
+    $('#q_items').innerHTML = q.items.map((it, i) => {
+      const del = `<button class="iconbtn" data-act="qDel" data-i="${i}" aria-label="Remove">${ic('x')}</button>`;
+      const amt = `<div class="amt"><small>Amount</small>${money((+it.qty || 0) * (+it.price || 0))}</div>`;
+      const body = F === 'as' ? inp(it, 'model', 'Model / type', 'w3') + del + inp(it, 'loc', 'ACU location', 'desc') + inp(it, 'desc', 'Description', 'desc')
+          + inp(it, 'qty', 'Qty', '', 'numeric') + inp(it, 'price', 'Price ₱', '', 'decimal') + '<div></div>' + amt + inp(it, 'rem', 'Remarks', 'desc')
+        : F === 'parts' ? inp(it, 'model', 'Model (customer unit)', 'w3') + del + inp(it, 'pn', 'Part #', 'desc') + inp(it, 'desc', 'Parts description', 'desc')
+          + inp(it, 'qty', 'Qty', '', 'numeric') + inp(it, 'price', 'Unit price ₱', '', 'decimal') + '<div></div>' + amt + inp(it, 'rem', 'Remarks', 'desc')
+        : inp(it, 'model', 'Model', 'model') + inp(it, 'unit', 'Unit') + del + inp(it, 'desc', 'Description', 'desc')
+          + inp(it, 'qty', 'Qty', '', 'numeric') + inp(it, 'srp', 'SRP ₱', '', 'decimal') + inp(it, 'price', 'Unit price ₱', '', 'decimal') + amt;
+      return `<div class="qline" data-i="${i}">${body}</div>`;
+    }).join('') + dl('dlqunit', ['Unit', 'Set', 'Meter', 'Pc', 'Lot']);
+    if (!q.items.length) $('#q_items').innerHTML = `<div class="empty">${F === 'as' ? 'No items yet — tap “+ Split Type” (or another button) or add parts from stock.' : F === 'parts' ? 'No items yet — add parts from stock or tap “+ Other line”.' : 'No items yet — add from stock or tap “+ 10ft Basic Installation”.'}</div>`;
     qTotals();
   }
   function qTotals() {
@@ -1582,7 +1612,7 @@
     if (q.type === 'invoice' && q.pay) LS.set('brz_paydetails', q.pay);
     q.discount = +($('#q_disc').value.replace(/,/g, '')) || 0;
     q.vat = $('#q_vat').value;
-    q.items = q.items.filter(it => String(it.desc || '').trim() || String(it.model || '').trim() || +it.price);
+    q.items = q.items.filter(it => String(it.desc || '').trim() || String(it.model || '').trim() || String(it.pn || '').trim() || +it.price);
     q.total = Math.round(qCalc(q).total * 100) / 100;
     return q;
   }
@@ -1592,7 +1622,7 @@
     $('#q_items').addEventListener('input', e => {
       const line = e.target.closest('.qline'); if (!line) return;
       const it = S.qd.items[+line.dataset.i]; const f = e.target.dataset.f;
-      it[f] = /^(desc|model|unit)$/.test(f) ? e.target.value : e.target.value.replace(/[^\d.]/g, '');
+      it[f] = /^(desc|model|unit|loc|pn|rem)$/.test(f) ? e.target.value : e.target.value.replace(/[^\d.]/g, '');
       qTotals();
     });
     $('#q_disc').addEventListener('input', () => { S.qd.discount = +$('#q_disc').value.replace(/,/g, '') || 0; qTotals(); });
@@ -1608,6 +1638,13 @@
     });
     picker($('#q_add'), $('#q_addpick'), q => {
       q = lc(q); if (q.length < 2) return [];
+      const F = S.qd.type === 'invoice' ? 'acu' : qForm(S.qd);
+      if (F === 'parts' || F === 'as') return (D().parts || []).filter(x => modelHit(x.item + ' ' + x.pn + ' ' + x.group, q)).slice(0, 12).map(x => {
+        const m = String(x.item || '').match(/^(.*?)\s*\[[^\]]*\]\s*$/), mods = m ? m[1].trim() : '', one = mods && !/[*\s]/.test(mods) ? mods : '';
+        return {t: x.item, s: [x.pn, x.group, 'stock ' + x.now, x.price != null ? peso(x.price) : ''].filter(Boolean).join(' · '),
+          v: F === 'parts' ? {model: one, pn: x.pn || '', desc: x.group || x.item, price: x.price || '', cost: x.cost || ''}
+            : {model: one, desc: [x.group || x.item, x.pn ? 'Part# ' + x.pn : ''].filter(Boolean).join(' · '), price: x.price || '', cost: x.cost || ''}};
+      });
       const u = (D().units || []).filter(x => modelHit(x.item + ' ' + x.type + ' ' + x.hp, q)).slice(0, 10).map(x => ({t: x.item, s: [x.type, x.hp, 'stock ' + x.now, x.srp != null ? 'SRP ' + peso(x.srp, 0) : ''].filter(Boolean).join(' · '), v: {model: x.item, desc: [x.hp && x.hp !== '-' ? x.hp : '', x.type].filter(Boolean).join(' '), unit: 'Unit', srp: x.srp || '', price: x.srp || '', cost: x.cost || ''}}));
       const p = (D().parts || []).filter(x => modelHit(x.item + ' ' + x.pn + ' ' + x.group, q)).slice(0, 8).map(x => ({t: x.item, s: [x.group, 'stock ' + x.now, x.price != null ? peso(x.price) : ''].filter(Boolean).join(' · '), v: {model: x.pn || '', desc: `${x.group ? x.group + ' – ' : ''}${x.item}`, unit: 'Pc', srp: x.price || '', price: x.price || '', cost: x.cost || ''}}));
       return u.concat(p);
@@ -2119,18 +2156,68 @@
       '<b>Any additional work or materials not included in the quoted scope shall be subject to separate pricing and approval.</b>']],
     ['PAYMENT TERMS', ['<b>Payment Schedule:</b> 50% DP upon order confirmation · 30% upon delivery of the unit · 20% upon completion of installation',
       '<b>Mode of Payment:</b> CASH / CHECK &nbsp; · &nbsp; Check Payable to: <b>BRIZAIR CORP.</b>']]];
-  function quoteDoc(q) {
-    if (q.type === 'invoice') return invoiceDoc(q);
-    const c = qCalc(q), m = v => (v === '' || v == null || isNaN(+v) || +v === 0) ? '' : money(v);
-    const totalLabel = q.vat === 'none' ? 'TOTAL QUOTED PRICE (PHP) — EXCLUDING VAT' : 'TOTAL QUOTED PRICE (PHP) — VAT INCLUSIVE';
-    const showSub = c.disc || q.vat === 'add';
-    const who = [q.attn ? '<b>Attn:</b> ' + esc(q.attn) : '', q.phone ? '<b>Tel:</b> ' + esc(q.phone) : '', q.email ? '<b>Email:</b> ' + esc(q.email) : ''].filter(Boolean).join(' &nbsp; ');
-    return `<div class="doc qf">
-      <div class="qf-head"><div class="qf-logo"><img src="lg-logo.png" alt="LG"><div>Authorized Dealer &amp; Service Center</div></div>
+  // letterhead + signatures exactly as in Ladie's Excel forms (Dec 18) — signature pictures are not used (public website)
+  const bzHead = () => `<div class="qf-head"><div class="qf-logo"><img src="lg-logo.png" alt="LG"><div>Authorized Dealer &amp; Service Center</div></div>
         <div class="qf-co"><div class="qf-name">Brizair Corp.</div>
           <div>Bldg. 7256 Unit A-2 CM Recto Highway, Civil Aviation Complex, Clark Freeport Zone, Pamp.</div>
-          <div>Email Add: brizair.corp@gmail.com &nbsp;·&nbsp; www.facebook.com/brizair.corp</div>
-          <div>Tel No: (045) 499-8061 / (Globe) 0927-584-4545 / (Smart) 0928-343-4923</div></div></div>
+          <div>Email Add: brizair.corp@gmail.com</div><div>www.facebook.com/brizair.corp</div>
+          <div>Tel No: (045) 499-8061 / (Globe) 0927-584-4545 / (Smart) 0928-343-4923</div></div></div>`;
+  const SIGN_SVC = [['PREPARED BY:', 'Ladie Lyn Salamat', 'Admin Officer'], ['CHECKED BY:', 'Ms. Jheena Calma', 'Acct. Dept.'], ['APPROVED BY:', 'Mr Bryan Kim', 'General Manager / CFO']];
+  const bzSign = (who, conform) => `<div class="qf-sign${conform ? '' : ' n3'}">${who.map(w => `<div><b>${w[0]}</b><span class="ln"></span>${w[1]}<br>${w[2]}</div>`).join('')}${conform ? `<div><b>${conform}</b><span class="ln"></span></div>` : ''}</div>`;
+  const fmtFull = iso => iso ? dObj(iso).toLocaleDateString('en-US', {timeZone: 'UTC', month: 'long', day: 'numeric', year: 'numeric'}) : '';
+  const qWho = q => [q.attn ? '<b>Attn:</b> ' + esc(q.attn) : '', q.phone ? '<b>Tel:</b> ' + esc(q.phone) : '', q.email ? '<b>Email:</b> ' + esc(q.email) : ''].filter(Boolean).join(' &nbsp; ');
+  const qfTo = (date, to, addr, right, extra) => `<table class="noline qf-to qf-dta">
+        <tr><td class="k">Date:</td><td><b>${esc(fmtFull(date))}</b></td><td class="qf-r">${right || ''}</td></tr>
+        <tr><td class="k">To:</td><td colspan="2"><b>${to}</b></td></tr>
+        <tr><td class="k">Address:</td><td colspan="2">${esc(addr || '')}${extra ? '<br>' + extra : ''}</td></tr></table>`;
+  /** grand total rows under an item table (no borders, red like the Excel GRAND TOTAL) */
+  const gtRows = (span, after, rows) => rows.map(r => `<tr class="qf-gt${r[2] ? ' ' + r[2] : ''}"><td colspan="${span}" class="r">${r[0]}</td><td class="r gtv">${r[1]}</td>${after ? `<td colspan="${after}"></td>` : ''}</tr>`).join('');
+
+  /** AFTER-SERVICE QUOTATION and QUOTATION FOR AIRCON PARTS — Ladie's two Excel forms */
+  function svcQuoteDoc(q, F) {
+    const c = qCalc(q), P = F === 'parts', none = q.vat === 'none';
+    const n = v => (v === '' || v == null || isNaN(+v)) ? '' : money(v);
+    const head = P ? ['Model', 'PART #', 'PARTS DESCRIPTION', 'Qty', 'Unit Price', 'Total Price', 'REMARKS'] : ['Model', 'ACU LOCATION', 'Description', 'Qty', 'Price', 'Total Price', 'REMARKS'];
+    const sums = [];
+    if (c.disc || q.vat === 'add') sums.push(['Subtotal', money(c.sub), 'sub']);
+    if (c.disc) sums.push(['Less: discount', '(' + money(c.disc) + ')', 'sub']);
+    if (q.vat === 'add') sums.push(['Add: 12% VAT', money(c.vat), 'sub']);
+    sums.push([q.vat === 'none' ? 'GRAND TOTAL:' : 'GRAND TOTAL (VAT inclusive):', money(c.total)]);
+    const kv = rows => `<table class="noline qf-kv">${rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table>`;
+    return `<div class="doc qf">${bzHead()}
+      <div class="qf-title${P ? ' sm' : ''}">${P ? 'QUOTATION FOR AIRCON PARTS' : 'AFTER-SERVICE QUOTATION'}</div>
+      ${qfTo(q.date, esc(q.customer) + (q.company && q.company !== q.customer ? ' / ' + esc(q.company) : ''), q.address, `<b>Quotation No.:</b> ${esc(q.no || '(draft)')}`, qWho(q))}
+      <p class="qf-p"><b>Dear Sir/Madam,</b></p>
+      <p class="qf-p"><b>We are pleased to submit our formal quotation as detailed below:</b></p>
+      <table class="qf-items qf-svc${P ? ' parts' : ''}"><thead><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead>
+      <tbody>${q.items.map(it => `<tr><td class="c">${esc(it.model || '')}</td><td class="c">${esc((P ? it.pn : it.loc) || '')}</td><td class="c">${esc(it.desc || '')}</td><td class="c">${esc(it.qty)}</td>
+          <td class="r">${n(it.price)}</td><td class="r">${money((+it.qty || 0) * (+it.price || 0))}</td><td>${esc(it.rem || '')}</td></tr>`).join('')}
+        ${gtRows(5, 1, sums)}</tbody></table>
+      ${q.terms ? `<p class="qf-notes"><b>Notes:</b><br>${esc(q.terms).replace(/\n/g, '<br>')}</p>` : ''}
+      ${P ? `<div class="qf-th mt8">TERMS AND CONDITIONS:</div>
+      <p class="qf-p"><b>NO WARRANTY for purchased parts</b></p>
+      <p class="qf-p"><b>Delivery Terms for Parts Order:</b></p>
+      <p class="qf-p"><b>Parts with Stocks: Estimated Delivery within 3-5 Business Days</b><br><b>No Stocks (Back Order): Estimated delivery within 30-45 days, subject to supplier lead times and availability</b></p>
+      ${kv([['Price Validity:', '<b>Seven (7) Days</b>'], ['Mode of Payment:', '<b>Cash / Check</b>'], ['Check Payable to:', '<b>Brizair Corp.</b>'], ['Payment Term:', '<b>50% Downpayment, 50% upon Delivery or Pick up</b>'],
+        ['<b>Please Note:</b>', 'Prices and Stock Availability are subject to change without prior notice' + (none ? '<br>All prices quoted are exclusive of VAT' : '')]])}`
+      : `<p class="qf-p mt8"><b>We trust that our quotation meets your requirements and look forward to your favorable response</b></p>
+      ${kv([['<b>Price Validity:</b>', 'This quotation is valid for seven (7) calendar days from the date of issue'], ['<b>Mode of Payment:</b>', 'Cash or Check'], ['<b>Check Payable to:</b>', 'Brizair Corp.'],
+        ['<b>Payment Term:</b>', '50% upon confirmation, 50% upon delivery or completion of service']])}
+      <div class="qf-sec"><b>Warranty Terms:</b><ul><li>Five (5)-day warranty from service completion applies to labor and replaced parts, covering defects related to the repair work performed.</li>
+        <li>Warranty coverage on parts is subject to the cause of the defect.</li><li>Damages arising from natural disasters, electrical faults, corrosion, insect damage or other excluded causes are not covered under this warranty.</li></ul></div>
+      <div class="qf-sec"><b>Remarks:</b><ul><li>Any services not included in this quotation will be charged separately, subject to your approval.</li>${none ? '<li>All prices quoted are exclusive of VAT</li>' : ''}</ul></div>`}
+      <p class="qf-p mt8"><b>For further inquiries, please feel free to contact our office</b></p>
+      ${bzSign(SIGN_SVC, 'CONFORM BY:')}</div>`;
+  }
+
+  function quoteDoc(q) {
+    if (q.type === 'invoice') return invoiceDoc(q);
+    if (qForm(q) !== 'acu') return svcQuoteDoc(q, qForm(q));
+    const c = qCalc(q), m = v => (v === '' || v == null || isNaN(+v) || +v === 0) ? '' : money(v);
+    const totalLabel = q.vat === 'none' ? 'TOTAL QUOTED PRICE (PHP)' : 'TOTAL QUOTED PRICE (PHP) — VAT INCLUSIVE';
+    const showSub = c.disc || q.vat === 'add';
+    const who = qWho(q);
+    return `<div class="doc qf">${bzHead()}
       <table class="noline qf-to">
         <tr><td><b>Customer / Company Name:</b> ${esc(q.customer)}${q.company && q.company !== q.customer ? ' / ' + esc(q.company) : ''}</td><td class="qf-r"><b>Date:</b> ${esc(fmtMDY(q.date))}</td></tr>
         <tr><td><b>Project Site:</b> ${esc(q.project || '')}</td><td class="qf-r"><b>Valid until:</b> ${q.validUntil ? esc(fmtMDY(q.validUntil)) : q.valid ? esc(q.valid) : ''}</td></tr>
@@ -2143,10 +2230,10 @@
         ${showSub ? `<tr><td colspan="6" class="r">Subtotal</td><td class="r">${money(c.sub)}</td></tr>` : ''}
         ${c.disc ? `<tr><td colspan="6" class="r">Less: discount</td><td class="r">(${money(c.disc)})</td></tr>` : ''}
         ${q.vat === 'add' ? `<tr><td colspan="6" class="r">Add: 12% VAT</td><td class="r">${money(c.vat)}</td></tr>` : ''}
-        <tr class="qf-total"><td colspan="6">${totalLabel}${q.vat === 'incl' ? ' <span class="tiny">(VAT ' + money(c.vat) + ')</span>' : ''}</td><td class="r">${money(c.total)}</td></tr></tbody></table>
+        ${gtRows(6, 0, [[totalLabel + (q.vat === 'incl' ? ' <span class="tiny">(VAT ' + money(c.vat) + ')</span>' : ''), money(c.total), 'blk']])}</tbody></table>
       ${q.terms ? `<p class="qf-notes"><b>Notes:</b><br>${esc(q.terms).replace(/\n/g, '<br>')}</p>` : ''}
       <div class="qf-terms"><div class="qf-th">TERMS AND CONDITIONS</div>
-        ${QF_TERMS.map(([h, xs]) => `<div class="qf-sec"><b>${h}</b><ul>${xs.map(x => /^<i>/.test(x) ? `<li class="nob">${x}</li>` : `<li>${x}</li>`).join('')}</ul></div>`).join('')}</div>
+        ${QF_TERMS.concat(q.vat === 'none' ? [['REMARKS', ['<b>All prices quoted are exclusive of VAT</b>']]] : []).map(([h, xs]) => `<div class="qf-sec"><b>${h}</b><ul>${xs.map(x => /^<i>/.test(x) ? `<li class="nob">${x}</li>` : `<li>${x}</li>`).join('')}</ul></div>`).join('')}</div>
       <div class="qf-sign">
         <div><b>PREPARED BY:</b><span class="ln"></span><b>LADIE LYN SALAMAT</b><br>Admin Officer</div>
         <div><b>CHECKED BY:</b><span class="ln"></span><b>JHEENA CALMA</b><br>Accounting Officer</div>
@@ -2155,7 +2242,8 @@
   }
 
   function invoiceDoc(q) {
-    const c = qCalc(q);
+    const c = qCalc(q), F = qForm(q);
+    const idesc = it => F === 'as' ? [it.model, it.loc, it.desc].filter(Boolean).join(' – ') : F === 'parts' ? [it.desc, it.pn ? 'Part# ' + it.pn : '', it.model].filter(Boolean).join(' · ') : it.desc;
     return `<div class="doc">${letterhead()}
       <h3>INVOICE</h3>
       <table class="noline" style="margin-bottom:10px"><tr><td style="width:58%"><b>Bill to:</b> ${esc(q.customer)}${q.company && q.company !== q.customer ? '<br>' + esc(q.company) : ''}${q.address ? '<br>' + esc(q.address) : ''}
@@ -2164,7 +2252,7 @@
         ${q.po ? '<br><b>Customer P.O.:</b> ' + esc(q.po) : ''}${q.quoteRef ? '<br><b>Ref. quotation:</b> ' + esc(q.quoteRef) : ''}</td></tr></table>
       ${q.project ? `<p><b>Project:</b> ${esc(q.project)}</p>` : ''}
       <table><thead><tr><th style="width:36px" class="c">#</th><th>Description</th><th style="width:50px" class="c">Qty</th><th style="width:110px" class="r">Unit price</th><th style="width:120px" class="r">Amount</th></tr></thead>
-      <tbody>${q.items.map((it, i) => `<tr><td class="c">${i + 1}</td><td>${esc(it.desc)}</td><td class="c">${esc(it.qty)}</td><td class="r">${money(it.price)}</td><td class="r">${money((+it.qty || 0) * (+it.price || 0))}</td></tr>`).join('')}
+      <tbody>${q.items.map((it, i) => `<tr><td class="c">${i + 1}</td><td>${esc(idesc(it))}</td><td class="c">${esc(it.qty)}</td><td class="r">${money(it.price)}</td><td class="r">${money((+it.qty || 0) * (+it.price || 0))}</td></tr>`).join('')}
         <tr><td colspan="4" class="r">Subtotal</td><td class="r">${money(c.sub)}</td></tr>
         ${c.disc ? `<tr><td colspan="4" class="r">Less: discount</td><td class="r">(${money(c.disc)})</td></tr>` : ''}
         ${q.vat === 'add' ? `<tr><td colspan="4" class="r">Add: 12% VAT</td><td class="r">${money(c.vat)}</td></tr>` : ''}
@@ -2221,14 +2309,13 @@
   function soaDoc(recs, name) {
     const pays = (D().payments || []).filter(p => recs.some(r => r.project === p.project)).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
     const tot = recs.reduce((s, r) => s + r.bal, 0);
-    return `<div class="doc">${letterhead()}<h3>STATEMENT OF ACCOUNT</h3>
-      <table class="noline" style="margin-bottom:10px"><tr><td><b>To:</b> ${esc(name)}</td><td class="r"><b>Date:</b> ${esc(fmtMDY(today()))}</td></tr></table>
-      <table><thead><tr><th>Project / P.O.</th><th>Ref</th><th class="r">Contract price</th><th>Remarks</th><th class="r">Balance due</th></tr></thead>
-      <tbody>${recs.map(r => `<tr><td>${esc(r.project)}</td><td>${esc(r.ref)}</td><td class="r">${esc(r.contract)}</td><td>${esc(r.remarks)}</td><td class="r">${money(r.bal)}</td></tr>`).join('')}
-        <tr><td colspan="4" class="r"><b>TOTAL BALANCE DUE (PHP)</b></td><td class="r"><b>${money(tot)}</b></td></tr></tbody></table>
-      ${pays.length ? `<p style="margin:12px 0 4px"><b>Payments received (since Nov 12, 2026)</b></p><table><tr><th>Date</th><th>Project</th><th>Method</th><th class="r">Amount</th></tr>${pays.map(p => `<tr><td>${esc(fmtMDY(p.date))}</td><td>${esc(p.project)}</td><td>${esc(p.method)}</td><td class="r">${money(p.amount)}</td></tr>`).join('')}</table>` : ''}
-      <p style="margin-top:14px">Kindly settle the balance at your earliest convenience. Thank you for your business.</p>
-      <div class="sig" style="grid-template-columns:1fr 1fr"><div>Prepared by<br><b>${esc(S.me ? S.me.name : '')}</b></div><div>Received by (customer)</div></div></div>`;
+    return `<div class="doc qf">${bzHead()}<div class="qf-title">STATEMENT OF ACCOUNT</div>
+      ${qfTo(today(), esc(name), '')}
+      <table class="qf-items"><thead><tr><th>Project / P.O.</th><th>Ref</th><th>Contract price</th><th>Remarks</th><th>Balance due</th></tr></thead>
+      <tbody>${recs.map(r => `<tr><td>${esc(r.project)}</td><td>${esc(r.ref)}</td><td class="r">${esc(/^-?[\d.]+$/.test(String(r.contract)) ? money(r.contract) : r.contract)}</td><td>${esc(r.remarks)}</td><td class="r">${money(r.bal)}</td></tr>`).join('')}
+        ${gtRows(4, 0, [['GRAND TOTAL (balance due)', money(tot)]])}</tbody></table>
+      ${pays.length ? `<p class="qf-p mt8"><b>Payments received (since Nov 12, 2026)</b></p><table class="qf-items"><thead><tr><th>Date</th><th>Project</th><th>Method</th><th>Amount</th></tr></thead><tbody>${pays.map(p => `<tr><td class="c">${esc(fmtMDY(p.date))}</td><td>${esc(p.project)}</td><td class="c">${esc(p.method)}</td><td class="r">${money(p.amount)}</td></tr>`).join('')}</tbody></table>` : ''}
+      ${bzPayFoot(false)}</div>`;
   }
 
   function reportDoc() {
@@ -2727,8 +2814,9 @@
       try { await save('addInstall', {inst: f}, 'Installation saved ✓'); } catch (e) { el.disabled = false; }
     },
     quoteFor: el => go('quote/new:' + encodeURIComponent(el.dataset.cust)),
-    qAddLine: el => { S.qd.items.push({model: '', desc: el.dataset.d, qty: 1, unit: el.dataset.u || '', srp: '', price: ''}); qRender(); const ins = $$('.qline input[data-f=desc]'); const last = ins[ins.length - 1]; if (last && !el.dataset.d) last.focus(); },
+    qAddLine: el => { S.qd.items.push({model: el.dataset.m || '', desc: el.dataset.d, qty: 1, unit: el.dataset.u || '', srp: '', price: el.dataset.p || ''}); qRender(); const ins = $$('.qline input[data-f=desc]'); const last = ins[ins.length - 1]; if (last && !el.dataset.d) last.focus(); },
     qDel: el => { S.qd.items.splice(+el.dataset.i, 1); qRender(); },
+    qForm: el => { const q = qRead(); q.form = el.dataset.f; LS.set('brz_qform', q.form); S.qdKeep = S.qdArg; render(); },
     qSave: async el => {
       const q = qRead();
       if (!q.customer) return toast('Customer name is needed', true);
@@ -2902,7 +2990,8 @@
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.t && Date.now() - (S._lastRefresh || 0) > 120000) { S._lastRefresh = Date.now(); refresh(true); } });
 
   /** one-time "What's new" popup — change NOTICE.id to show a new one; each phone shows it until "Got it" */
-  const NOTICE = {id: '2026-12-18', who: ['Ladie'], go: 'customers', goLabel: 'Open customers', title: 'What’s new (Dec 18)', items: [
+  const NOTICE = {id: '2026-12-18b', who: ['Ladie', 'Jheena'], go: 'quotes', goLabel: 'Open quotes', title: 'What’s new (Dec 18)', items: [
+    ['📄 Quotation & SOA = your 4 Excel forms', 'New quotation → choose the form on top: ACU (aircon units), After-service (cleaning / repair) or Parts. “Save & print / PDF” gives the same layout as your Excel. “SOA” in Service SOA and “Statement” in Money now print your Statement of Account form.'],
     ['📦 Parts = your December file', 'Stock now matches your PARTS INVENTORY DECEMBER 2026 (533 pcs). Your 29 December IN / OUT are in each part’s moves, 11 new parts were added, and prices / LG cost follow your file. Old parts that are not in your file now show 0 (names kept).'],
     ['🛠️ Service history = your 5 AS Summary files', 'The main list is your AS SUMMARY REPORT. Besco, Clarkhills, Philexcel and Sinyang Mugs are 📁 folders on top — tap one to see the same boxes as the MAIN tab of that file (Elim 1, Elim 2A, Villa 1-9 …).'],
     ['👥 Customers = boxes like your Excel', 'Customer names are the same as the MAIN list of your Customers Records file. Tap a box to see all units in one table. “Cleaning due” and “Recent installations” are the buttons on top.']]};
